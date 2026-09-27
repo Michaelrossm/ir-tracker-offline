@@ -238,6 +238,39 @@ void handleIrPulse() {
   server.send(202, "application/json", "{\"accepted\":true,\"pulses\":1}");
 }
 
+void handleIrVisibleTest() {
+  if (!requireAdmin()) return;
+  if (meterCommissioningOwnsSerial() || config.txPin < 0 ||
+      config.txPin > 10 || config.txPin == config.rxPin || irPulse.active ||
+      gpioScan.active) {
+    server.send(409, "application/json",
+                "{\"error\":\"ir_output_busy_or_disabled\"}");
+    return;
+  }
+  const uint16_t seconds =
+      static_cast<uint16_t>(constrain(server.arg("seconds").toInt(), 1, 60));
+  if (activeD0.active) finishActiveD0Attempt();
+  meterSerial.end();
+  pinMode(config.txPin, OUTPUT);
+  irPulse = {};
+  irPulse.active = true;
+  irPulse.pin = config.txPin;
+  irPulse.inverted = config.pinInverted;
+  irPulse.pulseMs = static_cast<uint16_t>(seconds * 1000U);
+  irPulse.pulseGapMs = 300;
+  irPulse.digitGapMs = 500;
+  irPulse.digits[0] = 1;
+  irPulse.digits[1] = irPulse.digits[2] = irPulse.digits[3] = 0xff;
+  irPulse.pulsesRemaining = 1;
+  setIrPulseOutput(false);
+  irPulse.nextChangeMs = millis() + 150;
+  eventLog.add("INFO", "IR_VISUAL_TEST",
+               "IR-Sendediode fuer " + String(seconds) +
+                   " Sekunden aktiviert");
+  server.sendHeader("Location", "/maintenance/diagnostics#ir-test", true);
+  server.send(303, "text/plain", "");
+}
+
 void handleGpioOutputTest() {
   if (!requireAdmin()) return;
   const int pin = server.arg("pin").toInt();

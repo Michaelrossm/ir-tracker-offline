@@ -234,7 +234,9 @@ bool beginCombinedBundlePayload(String &error) {
   if (!recoverAssetTransaction() || !assetRollback.idle() || !assetRollbackIo.updateTargetValid()) {
     error = "asset_rollback_pending"; return false;
   }
-  if (!history.ready() || !history.flushPending(HistoryStore::Tier::Minute)) {
+  // Keep the signed recovery path available when history cannot be mounted.
+  // A mounted store still has to flush successfully before any update.
+  if (history.ready() && !history.flushPending(HistoryStore::Tier::Minute)) {
     error = "history_flush_before_update_failed"; return false;
   }
   if (combinedUpdate.firmwareSize > AssetRollback::kAppLimit) {
@@ -376,14 +378,15 @@ bool commitVerifiedOta() {
     return false;
   }
   assetRollbackStatus = "assets_verified";
-  if (!history.flushPending(HistoryStore::Tier::Minute)) {
+  if (history.ready() && !history.flushPending(HistoryStore::Tier::Minute)) {
     updateCommitError = "history_flush_before_update_failed";
     eventLog.add("ERROR", "OTA_HISTORY_FLUSH",
                  "Update abgebrochen: Minutenpuffer nicht speicherbar");
     return false;
   }
-  eventLog.add("INFO", "OTA_HISTORY_FLUSH",
-               "Offenen Minutenblock vor Update gespeichert");
+  if (history.ready())
+    eventLog.add("INFO", "OTA_HISTORY_FLUSH",
+                 "Offenen Minutenblock vor Update gespeichert");
   if (!Update.end()) {
     updateCommitError = "firmware_image_validation_failed";
     return false;

@@ -423,6 +423,7 @@ class ProjectSecurityTests(unittest.TestCase):
             "constexpr size_t kLiveSamples = 840",
             "history.flushPending(HistoryStore::Tier::Minute)",
             "history_flush_before_update_failed",
+            "history.ready() && !history.flushPending(HistoryStore::Tier::Minute)",
             "Damaged frames must never alter live values/history",
             "Commit atomically only after CRC, parsing and plausibility",
             "settings_backup_too_large",

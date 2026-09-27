@@ -189,6 +189,21 @@ void setupRoutes() {
   server.on("/api/v1/gpio-output-test", HTTP_POST,
             handleGpioOutputTest);
   server.on("/api/v1/gpio-scan-tx", HTTP_POST, handleGpioTxScan);
+  server.on("/api/v1/ir-hardware-test/start", HTTP_POST, [] {
+    if (!requireAdmin()) return;
+    if (otaMeasurementMode) {
+      server.send(409, "application/json", "{\"error\":\"ota_active\"}");
+      return;
+    }
+    startIrHardwareTest();
+    server.sendHeader("Cache-Control", "no-store");
+    server.send(200, "application/json", irHardwareTestJson());
+  });
+  server.on("/api/v1/ir-hardware-test", HTTP_GET, [] {
+    if (!requireAdmin()) return;
+    server.sendHeader("Cache-Control", "no-store");
+    server.send(200, "application/json", irHardwareTestJson());
+  });
   server.on("/api/v1/selftest", HTTP_GET, [] {
     if (requireAdmin())
       server.send(200, "application/json", selfTestJson());
@@ -290,12 +305,7 @@ void setupRoutes() {
   server.on("/api/v1/events", HTTP_GET, handleEventsJson);
   server.on("/api/v1/events/clear", HTTP_POST, handleEventsClear);
   server.on("/api/v1/time", HTTP_POST, handleSetTime);
-  server.on("/ir/pin", HTTP_POST, handleIrPin);
-  server.on("/ir/meter-unlock", HTTP_POST, handleApatorUnlock);
-  server.on("/ir/apator", HTTP_POST, handleApatorUnlock);
-  server.on("/ir/pin/forget", HTTP_POST, handleForgetPin);
-  server.on("/ir/pulse", HTTP_POST, handleIrPulse);
-  server.on("/ir/stop", HTTP_POST, handleIrStop);
+  server.on("/ir/visual-test", HTTP_POST, handleIrVisibleTest);
   server.on("/api/v1/update/bundle", HTTP_POST,
             handleCombinedBundleFinished, handleCombinedBundleUpload);
   server.on("/system/restart", HTTP_POST, handleRestart);

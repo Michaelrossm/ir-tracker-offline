@@ -65,7 +65,7 @@
 
 namespace {
 
-constexpr char kFirmwareVersion[] = "2.1.1";
+constexpr char kFirmwareVersion[] = "2.1.2-beta.6";
 constexpr char kGithubReleasesApi[] =
     "https://api.github.com/repos/Michaelrossm/ir-tracker-offline/releases?per_page=5";
 constexpr char kGithubAssetPrefix[] =
@@ -367,6 +367,7 @@ uint32_t largestFreeHeapBlockBytes();
 uint32_t loopStackHighWaterMarkBytes();
 
 #include "app/diagnostics/DiagnosticsApi.cpp"
+#include "app/diagnostics/IrHardwareTest.cpp"
 #include "app/diagnostics/ProductExperience.cpp"
 #include "app/core/ProductRuntime.cpp"
 

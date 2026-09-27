@@ -203,8 +203,16 @@ void HistoryStore::updateTier(TierState &tier, uint32_t epoch, double powerW,
                               double importKwh, double exportKwh) {
   const uint32_t bucket = epoch - epoch % tier.seconds;
   Aggregate &aggregate = tier.aggregate;
+  // A past clock correction must not overwrite newer archive data.  A cursor
+  // that is more than 15 minutes in the future, however, is a damaged/outdated
+  // record rather than a normal correction and must not permanently stop all
+  // new measurements.  The compact writer replaces only an all-future tail
+  // block; legacy files append once and remain marked unordered.
+  constexpr uint32_t kImpossibleFutureSeconds = 15UL * 60UL;
+  const bool impossibleFutureCursor =
+      tier.lastWrittenBucket > epoch + kImpossibleFutureSeconds;
   // A backwards clock step must not mix old timestamps into newer buckets.
-  if (bucket < tier.lastWrittenBucket ||
+  if ((!impossibleFutureCursor && bucket < tier.lastWrittenBucket) ||
       (aggregate.bucket && bucket < aggregate.bucket)) return;
   if (!aggregate.bucket && tier.lastWrittenBucket == bucket) return;
   if (aggregate.bucket && bucket != aggregate.bucket && aggregate.samples) {

@@ -55,6 +55,135 @@ int main() {
     }
   }
 
+  // A migrated legacy minute file may begin at :04 while an older five-minute
+  // archive already owns the :00 bucket.  That short overlapping prefix must
+  // not freeze all future history writes: the existing :00 value remains
+  // authoritative and complete later buckets are still verified before space
+  // is reclaimed.
+  LittleFS.files.clear();
+  HistoryStore overlap;
+  assert(overlap.begin() && overlap.migrateCompact());
+  const uint32_t overlapStart = first + 2 * 86400;
+  assert(overlap.importRecord(Tier::FiveMinute,
+      {overlapStart, 9, 9, 9, 900, 9}));
+  for (unsigned i = 0; i < 64; ++i)
+    assert(overlap.importRecord(Tier::Minute,
+        {overlapStart + 240 + i * 60, float(20 + i), float(20 + i),
+         float(20 + i), 1000.0f + i, 10.0f + i}));
+  const uint32_t resumedAt = overlapStart + HistoryRetention::kMinuteSeconds + 3600;
+  overlap.update(resumedAt, 77, 2000, 20);
+  overlap.update(resumedAt + 60, 78, 2001, 21);
+  const auto overlapMinutes = read(overlap, Tier::Minute);
+  assert(!overlapMinutes.empty());
+  assert(overlapMinutes.back().timestamp == resumedAt);
+  const auto overlapFive = read(overlap, Tier::FiveMinute);
+  assert(!overlapFive.empty() && overlapFive.front().timestamp == overlapStart);
+  assert(overlapFive.front().averageW == 9);  // Existing parent stays unchanged.
+
+  // Same shape as the affected migrated archive: 25 physical compact blocks
+  // because the legacy minute ring contains small gaps, with a first sample
+  // at :04 and an older five-minute :00 value.  The full compact block count
+  // forces the safe shrink path before a current minute can be committed.
+  LittleFS.files.clear();
+  HistoryStore migratedTail;
+  assert(migratedTail.begin());
+  const uint32_t tailStart = overlapStart + 3 * 86400;
+  for (unsigned i = 0; i < 35; ++i)
+    assert(migratedTail.importRecord(Tier::FiveMinute,
+        {tailStart + i * 300, 9, 9, 9, 900.0f + i, 9}));
+  uint32_t tailLast = 0;
+  for (unsigned i = 0; i < 1456; ++i) {
+    const uint32_t timestamp = tailStart + 34 * 300 + 240 + i * 60 +
+                               (i / 60) * 300;
+    assert(migratedTail.importRecord(Tier::Minute,
+        {timestamp, 20, 20, 20, 1000.0f + i, 10}));
+    tailLast = timestamp;
+  }
+  assert(migratedTail.migrateCompact());
+  const uint32_t tailNow = tailLast + HistoryRetention::kMinuteSeconds + 3600;
+  migratedTail.update(tailNow, 88, 3000, 30);
+  migratedTail.update(tailNow + 60, 89, 3001, 31);
+  const auto resumedMinutes = read(migratedTail, Tier::Minute);
+  assert(!resumedMinutes.empty());
+  assert(resumedMinutes.back().timestamp == tailNow);
+
+  // Continuous legacy tail from the field image: 35 old five-minute records
+  // ending at :00 followed by 1,456 minute records beginning at :04.
+  LittleFS.files.clear();
+  HistoryStore continuousTail;
+  assert(continuousTail.begin());
+  const uint32_t continuousStart = tailStart + 10 * 86400;
+  for (unsigned i = 0; i < 35; ++i)
+    assert(continuousTail.importRecord(Tier::FiveMinute,
+        {continuousStart + i * 300, 9, 9, 9, 900.0f + i, 9}));
+  uint32_t continuousLast = 0;
+  for (unsigned i = 0; i < 1456; ++i) {
+    const uint32_t timestamp = continuousStart + 34 * 300 + 240 + i * 60;
+    assert(continuousTail.importRecord(Tier::Minute,
+        {timestamp, 20, 20, 20, 1000.0f + i, 10}));
+    continuousLast = timestamp;
+  }
+  assert(continuousTail.migrateCompact());
+  const uint32_t continuousNow =
+      continuousLast + HistoryRetention::kMinuteSeconds + 3600;
+  continuousTail.update(continuousNow, 88, 3000, 30);
+  continuousTail.update(continuousNow + 60, 89, 3001, 31);
+  const auto continuousMinutes = read(continuousTail, Tier::Minute);
+  assert(!continuousMinutes.empty());
+  assert(continuousMinutes.back().timestamp == continuousNow);
+
+  // A clearly impossible future tail must not block all following samples.
+  // The compact writer may replace only that all-future trailing block; valid
+  // older records remain intact and a normal small clock correction is not
+  // accepted by this path.
+  LittleFS.files.clear();
+  HistoryStore futureTail;
+  assert(futureTail.begin());
+  const uint32_t futureBase = continuousStart + 20 * 86400;
+  for (unsigned i = 0; i < 64; ++i)
+    assert(futureTail.importRecord(Tier::Minute,
+        {futureBase + i * 60, 20, 20, 20, 1000.0f + i, 10}));
+  const uint32_t repairedNow = futureBase + 2 * 86400;
+  const uint32_t impossibleFuture = repairedNow + 8 * 86400;
+  assert(futureTail.importRecord(Tier::Minute,
+      {impossibleFuture, 30, 30, 30, 2000, 20}));
+  assert(futureTail.migrateCompact());
+  futureTail.update(repairedNow, 77, 3000, 30);
+  futureTail.update(repairedNow + 60, 78, 3001, 31);
+  const auto repairedMinutes = read(futureTail, Tier::Minute);
+  assert(!repairedMinutes.empty());
+  assert(repairedMinutes.back().timestamp == repairedNow);
+  assert(repairedMinutes.back().timestamp < impossibleFuture);
+
+  // A future tail can also make the oldest compact minute block exceed its
+  // normal physical block budget.  Retention must permit the repair write
+  // before attempting any further shrink, otherwise the pending aggregate
+  // would remain blocked forever.
+  LittleFS.files.clear();
+  HistoryStore blockedFutureTail;
+  assert(blockedFutureTail.begin());
+  const uint32_t blockedBase = futureBase + 30 * 86400;
+  for (unsigned i = 0; i < 35; ++i)
+    assert(blockedFutureTail.importRecord(Tier::FiveMinute,
+        {blockedBase + i * 300, 9, 9, 9, 900.0f + i, 9}));
+  uint32_t blockedLast = 0;
+  for (unsigned i = 0; i < 1456; ++i) {
+    const uint32_t timestamp = blockedBase + 34 * 300 + 240 + i * 60 +
+                               (i / 60) * 300;
+    assert(blockedFutureTail.importRecord(Tier::Minute,
+        {timestamp, 20, 20, 20, 1000.0f + i, 10}));
+    blockedLast = timestamp;
+  }
+  const uint32_t blockedNow = blockedLast + 2 * 86400;
+  assert(blockedFutureTail.importRecord(Tier::Minute,
+      {blockedNow + 8 * 86400, 30, 30, 30, 3000, 30}));
+  assert(blockedFutureTail.migrateCompact());
+  blockedFutureTail.update(blockedNow, 77, 4000, 40);
+  blockedFutureTail.update(blockedNow + 60, 78, 4001, 41);
+  const auto blockedRepaired = read(blockedFutureTail, Tier::Minute);
+  assert(!blockedRepaired.empty());
+  assert(blockedRepaired.back().timestamp == blockedNow);
+
   // Fill every new-format ring, including wrap and its extra working block.
   LittleFS.files.clear();
   LittleFS.enforceCapacity = true;

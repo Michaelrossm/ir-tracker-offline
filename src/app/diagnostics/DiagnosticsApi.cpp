@@ -492,8 +492,22 @@ String supportReportText(bool technical, bool privacySafe = false) {
   report += "\n";
   report += "Safe-Recovery: " + String(productSafeRecoveryActive() ? "ja" : "nein") + "\n";
   report += "Automatische Zaehlererkennung: ";
-  report += meterCommissioning.active ? "aktiv" : meterCommissioning.found ? "erkannt" :
-            meterCommissioning.finished ? "ohne Ergebnis" : "nicht gestartet";
+  if (meterCommissioning.active) {
+    report += "aktiv";
+  } else if (meterCommissioning.found) {
+    report += "erkannt";
+  } else if (meterCommissioning.finished) {
+    report += "ohne Ergebnis";
+  } else if (config.meterProtocol == MeterProtocol::Auto &&
+             meter.lastTelegramMs &&
+             millis() - meter.lastTelegramMs < kReadingStaleMs &&
+             meter.detectedProtocol != MeterProtocol::Auto) {
+    report += "nicht erforderlich – ";
+    report += meterProtocolName(meter.detectedProtocol);
+    report += " direkt erkannt";
+  } else {
+    report += "nicht gestartet";
+  }
   report += "\n";
   report += "Laufzeit: " + diagnosticDuration(millis() / 1000U) + "\n\n";
 
@@ -551,16 +565,16 @@ String supportReportText(bool technical, bool privacySafe = false) {
                                   history.readOnly() ? "nur lesbar" : "bereit") +
             "\n";
   report += "Asset-Partition: " +
-            String(debugStorage.ready() ? "bereit" : "nicht verfÃ¼gbar") +
+            String(debugStorage.ready() ? "bereit" : "nicht verfügbar") +
             "\n";
   report += "Manifest: " +
-            String(debugStorage.assetManifestReady() ? "gÃ¼ltig"
-                                                      : "ungÃ¼ltig") +
+            String(debugStorage.assetManifestReady() ? "gültig"
+                                                      : "ungültig") +
             "\n";
   report += "Asset-Version: " +
             String(debugStorage.assetVersion()[0]
                        ? debugStorage.assetVersion()
-                       : "nicht verfÃ¼gbar") +
+                       : "nicht verfügbar") +
             "\n";
   report += "Asset-Rollback: " + String(assetRollbackStatus) + "\n";
   report += "maintenance.js Quelle: " +
@@ -604,8 +618,11 @@ String supportReportText(bool technical, bool privacySafe = false) {
     report += "Reset-Ursache: " + bootResetReason + "\n";
     report += "Largest Free Heap Block: " +
               String(largestFreeHeapBlockBytes()) + " Bytes\n";
-    report += "Stack Reserve (High Water Mark): " +
-              String(loopStackHighWaterMarkBytes()) + " Bytes\n";
+    const uint32_t stackHighWaterMark = loopStackHighWaterMarkBytes();
+    report += "Stack-Minimum seit Boot (High Water Mark, inkl. Web/Diagnosepfad): " +
+              String(stackHighWaterMark) + " Bytes\n";
+    if (stackHighWaterMark < 512U)
+      report += "Hinweis: Dieser historische Mindestwert kann durch den Web-/Diagnoseaufruf selbst abgesenkt werden und ist kein aktueller freier Stackwert.\n";
     report += "SML-Parser-Modus: " + String(parserMode) + "\n";
     report += "Qualifikation: " +
               String(parserDiagnostics.qualificationMatches) + "/" +

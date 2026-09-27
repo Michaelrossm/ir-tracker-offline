@@ -66,10 +66,16 @@ void HistoryStore::update(uint32_t epoch, double powerW, double importKwh,
   // unpromoted source, but a fault there must not stop live/minute recording.
   // Commit the second day's five-minute values before the minute ring advances.
   // Legacy minute rings with clock conflicts remain untouched and keep 48 hours.
+  constexpr uint32_t kImpossibleFutureSeconds = 15UL * 60UL;
+  const bool futureMinuteCursor =
+      state(Tier::Minute).lastWrittenBucket > epoch + kImpossibleFutureSeconds;
+  const bool futureFiveMinuteCursor =
+      state(Tier::FiveMinute).lastWrittenBucket > epoch + kImpossibleFutureSeconds;
   if (state(Tier::Minute).header.magic != HistoryBlockCodec::kMagic ||
       (promoteRetained(Tier::Minute, Tier::FiveMinute,
                        epoch - HistoryRetention::kMinuteSeconds) &&
-       pruneCompactMinute(epoch - HistoryRetention::kMinuteSeconds)))
+       pruneCompactMinute(epoch - HistoryRetention::kMinuteSeconds)) ||
+      futureMinuteCursor || futureFiveMinuteCursor)
     updateTier(state(Tier::Minute), epoch, powerW, importKwh, exportKwh);
   updateTier(state(Tier::Day), epoch, powerW, importKwh, exportKwh);
   TierState &quarter = state(Tier::QuarterHour);

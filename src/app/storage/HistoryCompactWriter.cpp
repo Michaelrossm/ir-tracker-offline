@@ -106,6 +106,25 @@ bool HistoryStore::pruneCompactMinute(uint32_t cutoff) {
   }
   file.close();
   if (!drop) return true;
+  // A converted legacy minute file can start in the final minute(s) of a
+  // five-minute bucket for which the older archive already contains the
+  // coarser value.  Those samples cannot be merged into that existing value
+  // without changing historical data.  Treat that short prefix as covered
+  // only when the parent bucket is really present, then verify every complete
+  // following five-minute bucket bit-for-bit before freeing a block.
+  uint32_t verifyFrom = first;
+  const uint32_t partialBucket = first - first % 300U;
+  if (verifyFrom != partialBucket) {
+    bool parentPresent = false;
+    if (!forEach(Tier::FiveMinute, partialBucket, partialBucket,
+                 [&](const Record &) {
+                   parentPresent = true;
+                   return false;
+                 }) ||
+        !parentPresent)
+      return false;
+    verifyFrom = partialBucket + 300U;
+  }
   // Recompute complete five-minute buckets from the still-intact source and
   // compare with the committed target, including bit-exact cumulative energy.
   Record expected{};
@@ -126,7 +145,7 @@ bool HistoryStore::pruneCompactMinute(uint32_t cutoff) {
     return read && found;
   };
   bool ok = true;
-  if (!forEach(Tier::Minute, first - first % 300, ((end - 1) / 300 + 1) * 300 - 1,
+  if (!forEach(Tier::Minute, verifyFrom, ((end - 1) / 300 + 1) * 300 - 1,
       [&](const Record &record) {
         const uint32_t bucket = record.timestamp - record.timestamp % 300;
         if (samples && expected.timestamp != bucket) {
@@ -256,7 +275,12 @@ bool HistoryStore::writeCompact(TierState &tier, const Record &record) {
       if (data[kHeaderBytes + i * kValueBytes + 7] & 0x80) ++n;
     return n;
   };
-  if (!validRecord(record) || record.timestamp < tier.lastWrittenBucket) return false;
+  constexpr uint32_t kImpossibleFutureSeconds = 15UL * 60UL;
+  const bool impossibleFutureCursor =
+      tier.lastWrittenBucket > record.timestamp + kImpossibleFutureSeconds;
+  if (!validRecord(record) ||
+      (record.timestamp < tier.lastWrittenBucket && !impossibleFutureCursor))
+    return false;
   uint8_t block[kBlockBytes];
   File file = LittleFS.open(tier.path, "r");
   if (!file || !file.size() || file.size() % kBlockBytes) return false;
@@ -268,13 +292,23 @@ bool HistoryStore::writeCompact(TierState &tier, const Record &record) {
   file.close();
   uint32_t replaced = samples(block);
   const uint32_t oldStart = load32(block + 4);
-  const bool newBlock = !tier.header.count ||
+  // A final block entirely far in the future cannot represent real current
+  // measurements.  Replace only that block; do not append behind it, because
+  // doing so would create two physical time wraps and corrupt range scans.
+  const bool replaceFutureTail = impossibleFutureCursor &&
+      oldStart > record.timestamp + kImpossibleFutureSeconds;
+  const bool newBlock = replaceFutureTail || !tier.header.count ||
       uint64_t(record.timestamp) >= uint64_t(oldStart) + kSlots * tier.seconds;
   if (newBlock) {
-    const uint32_t limit = (tier.capacity + kSlots - 1) / kSlots + 1;
-    index = !tier.header.count ? index : (blocks < limit ? blocks : tier.header.writeIndex);
-    replaced = 0;
-    if (tier.header.count && index < blocks) {
+    if (replaceFutureTail) {
+      index = blocks - 1;
+    } else {
+      const uint32_t limit = (tier.capacity + kSlots - 1) / kSlots + 1;
+      index = !tier.header.count ? index :
+              (blocks < limit ? blocks : tier.header.writeIndex);
+      replaced = 0;
+    }
+    if (tier.header.count && index < blocks && !replaceFutureTail) {
       File old = LittleFS.open(tier.path, "r");
       if (!old || !old.seek(size_t(index) * kBlockBytes, SeekSet) ||
           old.read(block, sizeof(block)) != sizeof(block) || !valid(block, sizeof(block)))
@@ -285,13 +319,14 @@ bool HistoryStore::writeCompact(TierState &tier, const Record &record) {
     if (!validTime(start, tier.seconds)) start = record.timestamp;
     // Legacy staging used the first actual timestamp as its block origin.
     // Keep that last block's full time span disjoint from the new block.
-    if (tier.header.count && start < oldStart + kSlots * tier.seconds)
+    if (tier.header.count && !replaceFutureTail &&
+        start < oldStart + kSlots * tier.seconds)
       start = oldStart + kSlots * tier.seconds;
     if (!HistoryBlockCodec::begin(block, sizeof(block), start, tier.seconds)) return false;
   }
   if (!put(block, sizeof(block), record) || !seal(block, sizeof(block)) ||
       !commitCompactBlock(tier, index, block)) return false;
-  if (newBlock && tier.header.count && index < blocks)
+  if (newBlock && tier.header.count && index < blocks && !replaceFutureTail)
     tier.header.writeIndex = (index + 1) % blocks;
   tier.header.count = tier.header.count - replaced + samples(block);
   tier.header.generation = std::max(blocks, index + 1);

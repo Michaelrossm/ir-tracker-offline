@@ -79,7 +79,10 @@ void handleMaintenancePage() {
       "<p>Installiert die kryptografisch geprüfte Firmware und die passende Weboberfläche gemeinsam. "
       "Die Weboberfläche ist im Update enthalten. History und Einstellungen bleiben erhalten.</p>"
       "<form id='combinedUpdate'><label>Signiertes Gesamtupdate (.irup)</label><input id='combinedBundle' type='file' accept='.irup' required>"
-      "<button type='submit'>Vollständiges WLAN-Update installieren</button></form></div>"
+      "<button type='submit'>Vollständiges WLAN-Update installieren</button></form>"
+      "<div id='combinedProgress' hidden><strong id='combinedStage'>Bereit</strong>"
+      "<progress id='combinedProgressBar' max='100' value='0'></progress>"
+      "<small id='combinedProgressDetail' class='muted'>Die Übertragung startet nach der Bestätigung.</small></div></div>"
       "<div class='card' id='firmware-update'><h2>GitHub-Firmwareupdate</h2>"
       "<p>Prüft das offizielle Projekt auf eine neuere Version. Installiert werden "
       "ausschließlich vollständige, passend signierte IRUP-Pakete mit Firmware und Weboberfläche; ein Downgrade ist gesperrt.</p>"
@@ -362,7 +365,12 @@ void handleLogout() {
 void handleDiagnostics() {
   if (!requireAdmin()) return;
   String body = maintenanceTabs(true);
-  body += F("<div class='card'><h2>Zählerdiagnose</h2>"
+  body += F("<div class='card'><h2>IR-Hardwaretest (gelötete Platine)</h2>"
+            "<p>Lesekopf am sendenden Stromzähler ausrichten und 15 Sekunden testen. "
+            "Der Empfang läuft dabei normal weiter; GPIO, Baudrate und IR-Sender werden nicht verändert.</p>"
+            "<button type='button' id='irHardwareStart'>IR-Empfang 15 Sekunden prüfen</button>"
+            "<p id='irHardwareResult' class='muted' aria-live='polite'>Noch nicht gestartet.</p></div>"
+            "<div class='card'><h2>Zählerdiagnose</h2>"
                   "<p><span id='diagnosisState' class='status-pill'>Wird geprüft …</span></p>"
                   "<p id='diagnosisSummary'>Zählerdaten werden ausgewertet.</p>"
                   "<ul id='diagnosisHints'></ul>"
@@ -389,48 +397,14 @@ void handleDiagnostics() {
                   "<p>IR-Bridge WebSocket: <code>ws://GERAET:82/</code></p>"
                   "<p class='muted'>Die Bridge ist nur aktiv, wenn ein TX-GPIO eingestellt wurde.</p>"
                   "</details></div></div>"
-                  "<details class='card compact-details'><summary>Optionale IR-Freischaltung (experimentell)</summary>"
-                  "<p>Nur für Zähler, die diese optische Impulsfolge unterstützen. Sendet automatisch Initialisierung, "
-                  "gespeicherte PIN, Navigation zu Inf und den langen Impuls für Inf ON. "
-                  "Danach prüft der Tracker bis zu 90 Sekunden auf Momentanleistung.</p>"
-                  "<form method='post' action='/ir/meter-unlock' "
-                  "onsubmit=\"return confirm('Optionale IR-Freischaltung jetzt starten? Der Tracker darf dabei nicht bewegt werden.')\">"
-                  "<button type='submit'>Zähler mit gespeicherter PIN freischalten</button></form>"
-                  "<p class='muted'>Vorher unten die PIN einmal lokal speichern. Dauer ungefähr eine Minute.</p></details>"
-                  "<details class='card compact-details'><summary>Stromzähler-PIN über IR</summary>"
-                  "<p>Die vierstellige PIN wird nur im Arbeitsspeicher verarbeitet und nicht gespeichert. "
-                  "Am Zähler zuerst die PIN-Anzeige aktivieren. Eine Ziffer 0 wird als zehn Lichtimpulse gesendet.</p>"
-                  "<form method='post' action='/ir/pin'>"
-                  "<label>Vierstellige PIN</label><input name='pin' type='password' inputmode='numeric' "
-                  "pattern='[0-9]{4}' minlength='4' maxlength='4' autocomplete='off' placeholder='");
-  body += config.meterPin.length() ? "gespeichert - leer lassen zum Verwenden" : "vier Ziffern";
-  body += F("'>"
-                  "<div class='inline'><div><label>Impulsdauer (ms)</label>"
-                  "<input name='pulse_ms' type='number' min='50' max='1000' value='");
-  body += String(config.pinPulseMs);
-  body += F("'></div>"
-                  "<div><label>Ziffernpause (ms)</label>"
-                  "<input name='digit_gap_ms' type='number' min='1000' max='10000' value='");
-  body += String(config.pinDigitGapMs);
-  body += F("'></div></div><label><input style='width:auto' type='checkbox' name='invert' value='1'");
-  if (config.pinInverted) body += " checked";
-  body += F("> IR-Ausgang invertieren</label>"
-                  "<label><input style='width:auto' type='checkbox' name='save_pin' value='1'> PIN lokal speichern</label>"
-                  "<p class='muted'>Unterstützt der Zähler keine optische PIN-Steuerung, erfolgt die Freischaltung mit Zählertaste oder Taschenlampe.</p>"
-                  "<p class='muted'>Die automatische PIN-Eingabe wird nicht von jedem Zähler oder optischen Lesekopf unterstützt. "
-                  "Bei fehlender Displayreaktion PIN und Inf-Freigabe mit Zählertaste oder Taschenlampe durchführen.<br><br>"
-                  "Das Speichern ist optional. Die PIN liegt lokal im Gerätespeicher; "
-                  "ohne aktivierte ESP32-Flash-Verschlüsselung ist sie nicht kryptografisch gegen "
-                  "einen direkten Hardwarezugriff geschützt. Die Automatik sendet höchstens einmal "
-                  "pro Neustart und bleibt aus, sobald der Leistungswert vorhanden ist.</p>"
-                  "<button type='submit'>PIN-Impulsfolge starten</button></form>"
-                  "<form method='post' action='/ir/pin/forget'><button class='danger' type='submit'>"
-                  "Gespeicherte PIN und Automatik löschen</button></form>"
-                  "<form method='post' action='/ir/pulse'><input type='hidden' name='count' value='1'>"
-                  "<button type='submit'>Einzelnen Testimpuls senden</button></form>"
-                  "<form method='post' action='/ir/stop'><button class='danger' type='submit'>IR-Sendung stoppen</button></form>"
-                  "<p class='muted'>Die genaue Bedienfolge ist vom Zählermodell abhängig. Während der Impulsfolge "
-                  "pausiert der SML-Empfang kurzzeitig.</p></details>");
+                  "<div id='ir-test' class='card'><h2>Einschalt-Test</h2>"
+                  "<p>Schaltet die IR-Sendediode für die eingestellte Zeit dauerhaft ein. "
+                  "Zum Prüfen mit der Handy-Kamera direkt auf die IR-LED schauen.</p>"
+                  "<form method='post' action='/ir/visual-test'>"
+                  "<label>Einschaltdauer (Sekunden)</label>"
+                  "<input name='seconds' type='number' min='1' max='60' value='5' required>"
+                  "<button type='submit'>Einschalt-Test starten</button></form>"
+                  "<p class='muted'>Nach Ablauf schaltet die IR-LED automatisch wieder aus und der normale Zählerbetrieb wird fortgesetzt.</p></div>");
   server.send(200, "text/html; charset=utf-8",
               page("Wartung – Diagnose", body, "",
                    String("/assets/diagnostics.js?v=") + kFirmwareVersion));
