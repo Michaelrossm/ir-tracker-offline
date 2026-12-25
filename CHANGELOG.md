@@ -2,6 +2,12 @@
 
 ## Unveröffentlicht / Unreleased
 
+## 2.1.2-rc.1 - 2026-12-25
+
+- Neu angelegte Verlaufsdateien bleiben nach einem Neustart lesbar (Fehler aus beta.29 und "Historie löschen").
+- Zwei-Tracker-Test meldet sich am anderen Tracker mit dem eingegebenen Passwort an.
+- Update-Prüfung: Beta < Release-Kandidat < Final.
+
 ## 2.1.2-beta.29 - 2026-12-25
 
 ### Vor dem Update lesen

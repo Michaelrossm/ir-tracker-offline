@@ -40,6 +40,9 @@ class NativeRuntimeTests(unittest.TestCase):
     def test_history_broken_tier(self):
         self._run_source("history_broken_tier.cpp")
 
+    def test_version_order(self):
+        self._run_source("version_order.cpp")
+
     def test_peer_login(self):
         self._run_source("peer_login.cpp")
 
@@ -73,6 +76,10 @@ class NativeRuntimeTests(unittest.TestCase):
             peer = (ROOT / "src/app/diagnostics/IrHardwareTest.cpp").read_text(encoding="utf-8")
             (Path(temp) / "peer_selected.inc").write_text(
                 peer[peer.index("bool peerRequest("):peer.index("String runAutomaticPeerTest(")],
+                encoding="utf-8")
+            ota = (ROOT / "src/app/update/OtaManager.cpp").read_text(encoding="utf-8")
+            (Path(temp) / "version_selected.inc").write_text(
+                ota[ota.index("uint64_t firmwareVersionNumber("):ota.index("String githubUpdateJson()")],
                 encoding="utf-8")
             (Path(temp) / "runtime_selected.inc").write_text(selected, encoding="utf-8")
             manager = (ROOT / "src/app/meter/MeterManager.cpp").read_text(encoding="utf-8")

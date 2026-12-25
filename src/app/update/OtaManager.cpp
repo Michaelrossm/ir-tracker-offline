@@ -406,18 +406,22 @@ bool commitVerifiedOta() {
 uint64_t firmwareVersionNumber(const String &value) {
   String normalized = value;
   if (normalized.startsWith("v")) normalized.remove(0, 1);
-  unsigned int major = 0, minor = 0, patch = 0, beta = 255;
-  if (sscanf(normalized.c_str(), "%u.%u.%u-beta.%u", &major, &minor,
-             &patch, &beta) < 3) {
-    beta = 255;
-    if (sscanf(normalized.c_str(), "%u.%u.%u", &major, &minor, &patch) != 3)
-      return 0;
-  }
-  if (major > 65535 || minor > 65535 || patch > 65535 || beta > 255)
+  unsigned int major = 0, minor = 0, patch = 0, pre = 0;
+  if (sscanf(normalized.c_str(), "%u.%u.%u", &major, &minor, &patch) != 3)
     return 0;
+  // Rank inside one version: beta.N < rc.N < final.
+  unsigned int stage = 255;
+  if (sscanf(normalized.c_str(), "%*u.%*u.%*u-beta.%u", &pre) == 1) {
+    if (pre > 199) return 0;
+    stage = pre;
+  } else if (sscanf(normalized.c_str(), "%*u.%*u.%*u-rc.%u", &pre) == 1) {
+    if (pre > 54) return 0;
+    stage = 200 + pre;
+  }
+  if (major > 65535 || minor > 65535 || patch > 65535) return 0;
   return (static_cast<uint64_t>(major) << 40) |
          (static_cast<uint64_t>(minor) << 24) |
-         (static_cast<uint64_t>(patch) << 8) | beta;
+         (static_cast<uint64_t>(patch) << 8) | stage;
 }
 
 String githubUpdateJson() {

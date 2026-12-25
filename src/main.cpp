@@ -65,7 +65,7 @@
 
 namespace {
 
-constexpr char kFirmwareVersion[] = "2.1.2-beta.31";
+constexpr char kFirmwareVersion[] = "2.1.2-rc.1";
 constexpr char kGithubReleasesApi[] =
     "https://api.github.com/repos/Michaelrossm/ir-tracker-offline/releases?per_page=5";
 constexpr char kGithubAssetPrefix[] =
