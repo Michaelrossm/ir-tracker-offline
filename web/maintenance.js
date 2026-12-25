@@ -1,36 +1,79 @@
 (()=>{
-const el=id=>document.getElementById(id),status=text=>{el('maintenanceStatus').textContent=text};
-const updateText=error=>{if(error==='network_not_connected')return'Keine LAN- oder WLAN-Verbindung. Netzwerkverbindung prüfen.';if(error==='system_time_not_synchronized')return'Die Gerätezeit ist noch nicht synchronisiert.';if(error==='github_json_invalid')return'Die Antwort der Updatequelle konnte nicht verarbeitet werden.';if(error.startsWith('github_http_'))return'Die Updatequelle ist momentan nicht erreichbar.';return'Die Updateprüfung konnte nicht abgeschlossen werden.'};
-async function loadUpdate(){try{const response=await fetch('/api/v1/update/status'),update=await response.json();el('updateCurrent').textContent=update.current_version;el('updateAvailable').textContent=update.available?update.latest_version:'–';el('updateLast').textContent=update.last_success?new Date(update.last_success*1000).toLocaleString():'Noch nicht geprüft';el('updateInstall').hidden=!update.available;const state=el('updateState'),details=el('updateError');details.hidden=!update.error;el('updateErrorCode').textContent=update.error||'';state.className=update.error?'error':update.checked?'status-pill':'muted';state.textContent=update.error?'Updateprüfung fehlgeschlagen: '+updateText(update.error):update.available?'Ein neueres vollständiges Update ist verfügbar.':update.checked?'Das installierte vollständige Update ist aktuell.':'Es wurde in dieser Laufzeit noch keine manuelle Prüfung durchgeführt.'}catch(_){el('updateState').className='error';el('updateState').textContent='Update-Status konnte nicht geladen werden.'}}
-const download=(name,data)=>{const anchor=document.createElement('a');anchor.href=URL.createObjectURL(new Blob([data],{type:'application/json'}));anchor.download=name;anchor.click();setTimeout(()=>URL.revokeObjectURL(anchor.href),1000)};
-el('fullBackup').onclick=()=>{status('Vollständiges Backup wird erstellt …');el('settingsExport').click();setTimeout(()=>el('historyExport').click(),800)};
-el('settingsExport').onclick=async()=>{status('Einstellungen werden geladen …');const response=await fetch('/api/v1/backup/settings');download('irtracker-settings.json',await response.text());status('Einstellungsbackup erstellt')};
-el('settingsImport').onclick=async()=>{const file=el('settingsFile').files[0];if(!file)return status('Bitte Einstellungsbackup auswählen');const text=await file.text();let data;try{data=JSON.parse(text)}catch(_){return status('Ungültige JSON-Datei')}if(data.format!=='irtracker-settings'||data.version!==1)return status('Falsches Backupformat');if(!confirm('Einstellungen ersetzen und Tracker neu starten?'))return;const response=await fetch('/api/v1/backup/settings/restore',{method:'POST',headers:{'Content-Type':'application/json'},body:text});status(response.ok?'Wiederhergestellt, Tracker startet neu':'Wiederherstellung fehlgeschlagen')};
-el('historyExport').onclick=async()=>{status('Historie wird gestreamt …');const out={format:'irtracker-history',version:1,created:new Date().toISOString(),tiers:{}};for(const[name,range]of Object.entries({minute:'minute_all',five:'five_all',quarter:'quarter_all',half:'half_all',hour:'hour_all',day:'day_all'})){const response=await fetch('/api/v1/history?range='+range);if(!response.ok)return status('Fehler bei '+name);out.tiers[name]=(await response.json()).values}download('irtracker-history.json',JSON.stringify(out));status('Historienbackup erstellt')};
-el('historyImport').onclick=async()=>{const file=el('historyFile').files[0];if(!file)return status('Bitte Historienbackup auswählen');let backup;try{backup=JSON.parse(await file.text())}catch(_){return status('Ungültige JSON-Datei')}if(backup.format!=='irtracker-history'||backup.version!==1||!backup.tiers)return status('Falsches Backupformat');if(backup.tiers.five===undefined)backup.tiers.five=[];if(backup.tiers.half===undefined)backup.tiers.half=[];for(const name of['minute','five','quarter','half','hour','day']){if(!Array.isArray(backup.tiers[name]))return status('Historienstufe fehlt: '+name);if(!backup.tiers[name].every(value=>Number.isInteger(value.ts)&&value.ts>=1700000000&&Number.isFinite(value.avg)&&Number.isFinite(value.min)&&Number.isFinite(value.max)&&(value.import==null||Number.isFinite(value.import))&&(value.export==null||Number.isFinite(value.export))))return status('Ungültiger Datensatz in '+name)}if(!confirm('Vorhandene Historie durch dieses Backup ersetzen?'))return;for(const name of['minute','five','quarter','half','hour','day']){status('Importiere '+name+' …');let response=await fetch('/api/v1/history/import/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tier:name})});if(!response.ok)return status('Start fehlgeschlagen: '+name);for(let offset=0;offset<backup.tiers[name].length;offset+=50){response=await fetch('/api/v1/history/import/batch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tier:name,values:backup.tiers[name].slice(offset,offset+50)})});if(!response.ok)return status('Import fehlgeschlagen: '+name+' '+offset);status('Importiere '+name+': '+Math.min(offset+50,backup.tiers[name].length)+' / '+backup.tiers[name].length)}}status('Historie vollständig wiederhergestellt')};
-el('historyClear').onclick=async()=>{if(!confirm('Wirklich ALLE lokalen Messwerte dauerhaft löschen? Vorher Backup erstellen!'))return;const response=await fetch('/api/v1/history/clear',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'confirm=DELETE'});status(response.ok?'Historie vollständig gelöscht':'Historie konnte nicht gelöscht werden')};
-async function loadEvents(){const response=await fetch('/api/v1/events'),data=await response.json();el('events').textContent=data.events.map(item=>`${item.ts>1700000000?new Date(item.ts*1000).toLocaleString('de-DE'):'Uptime '+item.uptime_s+'s'} [${item.level}] ${item.code}: ${item.message}`).join('\n')||'Keine Ereignisse'}
-el('eventsReload').onclick=loadEvents;el('eventsClear').onclick=async()=>{if(confirm('Protokoll wirklich löschen?')){await fetch('/api/v1/events/clear',{method:'POST'});loadEvents()}};
-el('safeShutdown').onclick=async()=>{if(!confirm('Tracker wirklich sicher herunterfahren? Zum Starten ist danach Strom Aus/Ein oder Reset nötig.'))return;status('Minutenpuffer wird gespeichert …');const response=await fetch('/system/shutdown',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'confirm=SHUTDOWN'});status(response.ok?'Tracker wurde sicher heruntergefahren. Zum Starten Strom Aus/Ein oder Reset.':'Herunterfahren fehlgeschlagen; Tracker bleibt aktiv.')};
-const progressBox=el('combinedProgress'),progressStage=el('combinedStage'),progressBar=el('combinedProgressBar'),progressDetail=el('combinedProgressDetail');
-const updateXhrOpen=XMLHttpRequest.prototype.open;
-XMLHttpRequest.prototype.open=function(method,...args){const result=updateXhrOpen.call(this,method,...args),csrf=window.IR_TRACKER_CONFIG&&window.IR_TRACKER_CONFIG.csrfToken;if(String(method).toUpperCase()==='POST'&&csrf)this.setRequestHeader('X-CSRF-Token',csrf);return result};
-const setUpdateProgress=(stage,value,detail,failed=false)=>{progressBox.hidden=false;progressStage.textContent=stage;progressStage.className=failed?'error':value===100?'ok':'';progressBar.value=Math.max(0,Math.min(100,value));progressDetail.textContent=detail};
-const waitForUpdatedTracker=async previous=>{const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));await pause(5000);for(let attempt=1;attempt<=60;attempt++){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),2500);try{const response=await fetch('/api/v1/status',{cache:'no-store',signal:controller.signal});if(response.ok){const current=await response.json();if(current.uptime_s<previous.uptime_s||current.firmware!==previous.firmware){setUpdateProgress('Update abgeschlossen',100,'Tracker und Weboberfläche sind wieder erreichbar. Seite wird aktualisiert.');location.replace('/maintenance?updated='+Date.now());return}}}catch(_){}finally{clearTimeout(timer)}setUpdateProgress('4/4 Neustart wird erwartet',100,'Warte auf den Tracker … Versuch '+attempt+' von 60.');await pause(2000)}setUpdateProgress('Update übertragen – Tracker noch nicht bereit',100,'Bitte die Seite später neu laden oder die Diagnose prüfen.',true);status('Update übertragen. Tracker noch nicht erreichbar. Bitte die Seite später neu laden.')};
-const uploadUpdatePart=(url,file)=>new Promise((resolve,reject)=>{const form=new FormData();form.append('file',file);const xhr=new XMLHttpRequest();xhr.open('POST',url);xhr.timeout=900000;xhr.upload.onloadstart=()=>setUpdateProgress('1/4 Upload gestartet',1,'IRUP wird zum Tracker übertragen …');xhr.upload.onprogress=event=>{if(!event.lengthComputable)return;const percent=Math.round(event.loaded/event.total*100);setUpdateProgress('1/4 IRUP wird übertragen',Math.max(1,Math.min(90,Math.round(percent*.9))),event.loaded+' / '+event.total+' Byte · '+percent+' %')};xhr.upload.onload=()=>setUpdateProgress('2/4 Übertragung vollständig',92,'Signatur, Manifest, Firmware und Webassets werden jetzt auf dem Tracker geprüft. Bitte nicht ausschalten.');xhr.onload=()=>{const message=xhr.responseText||'';if(xhr.status>=200&&xhr.status<300){setUpdateProgress('3/4 Update geschrieben und verifiziert',98,'Firmware und Weboberfläche wurden angenommen. Neustart folgt.');resolve(message)}else{setUpdateProgress('Update fehlgeschlagen',progressBar.value,'HTTP '+xhr.status+' · '+message,true);reject(Error(message||'HTTP '+xhr.status))}};xhr.onerror=()=>{setUpdateProgress('Verbindungsfehler',progressBar.value,'Die Verbindung zum Tracker wurde während des Updates unterbrochen.',true);reject(Error('network_error'))};xhr.ontimeout=()=>{setUpdateProgress('Zeitüberschreitung',progressBar.value,'Der Tracker hat innerhalb von 15 Minuten nicht geantwortet.',true);reject(Error('timeout'))};xhr.send(form)});
-el('combinedUpdate').onsubmit=async event=>{event.preventDefault();const form=el('combinedUpdate'),button=form.querySelector('button'),bundle=el('combinedBundle').files[0];if(button.disabled)return;if(!bundle)return status('Bitte das signierte Gesamtupdate auswählen');if(!confirm('Firmware und Weboberfläche gemeinsam installieren? Der Tracker startet danach neu.'))return;button.disabled=true;try{const response=await fetch('/api/v1/status',{cache:'no-store'});if(!response.ok)throw Error('Tracker-Status nicht erreichbar');const previous=await response.json();await uploadUpdatePart('/api/v1/update/bundle',bundle);status('Update erfolgreich. Warte auf Neustart – die Seite wird automatisch aktualisiert …');await waitForUpdatedTracker(previous)}catch(error){status('Vollständiges Update fehlgeschlagen: '+error.message)}finally{button.disabled=false}};
-const productStatus=document.createElement('p');
-productStatus.className='muted';
-el('maintenanceStatus').before(productStatus);
-async function loadProductState(){
+const el=id=>document.getElementById(id),status=t=>el('maintenanceStatus').textContent=t;
+const boundedFetch=async(url,init={},timeout=8000)=>{
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeout);
+  try{return await fetch(url,{...init,signal:controller.signal})}finally{clearTimeout(timer)}
+};
+const token=async()=>{
+  const r=await boundedFetch('/api/v1/admin-session',{cache:'no-store'}),j=await r.json();
+  if(!r.ok||!j.csrf_token)throw Error('Sitzung abgelaufen');
+  window.IR_TRACKER_CONFIG.csrfToken=j.csrf_token;
+  return j.csrf_token;
+};
+const post=async(u,b)=>fetch(u,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','X-CSRF-Token':await token()},body:b});
+async function network(){try{const r=await fetch('/api/v1/status',{cache:'no-store'}),s=await r.json(),lan=s.ethernet_connected,wifi=s.wifi_connected,active=s.mode==='ethernet'||s.mode==='lan'?'LAN':'WLAN';el('networkActive').textContent=(lan||wifi)?`${active} · ${s.ip||'ohne IP'}`:'Nicht verbunden';el('networkLan').textContent=lan?`verbunden · ${s.ethernet_ip}`:s.ethernet_detected?'Kabel/Link nicht aktiv':'nicht verfügbar';el('networkWifi').textContent=wifi?`${s.wifi_ssid||'verbunden'} · ${s.wifi_ip}${s.wifi_rssi?` · ${s.wifi_rssi} dBm`:''}`:'nicht verbunden';el('networkSummary').textContent=lan?'LAN ist aktiv und hat Vorrang. WLAN bleibt als automatische Reserve verfügbar.':wifi?'WLAN ist aktiv. Bei verbundenem LAN schaltet der Tracker automatisch auf LAN um.':'Weder LAN noch WLAN verbunden – Setup-Hotspot oder Verkabelung prüfen.'}catch(_){el('networkSummary').textContent='Netzwerkstatus konnte nicht geladen werden.'}}
+async function loadUpdate(){try{const r=await fetch('/api/v1/update/status'),u=await r.json();el('updateCurrent').textContent=u.current_version;el('updateAvailable').textContent=u.available?u.latest_version:'–';el('updateLast').textContent=u.last_success?new Date(u.last_success*1000).toLocaleString():'Noch nicht geprüft';el('updateInstall').hidden=!u.available;el('updateError').hidden=!u.error;el('updateErrorCode').textContent=u.error||'';el('updateState').textContent=u.error?'Updateprüfung fehlgeschlagen: '+u.error:u.available?'Ein neueres vollständiges Update ist verfügbar.':u.checked?'Das installierte vollständige Update ist aktuell.':'Noch keine manuelle Updateprüfung in dieser Laufzeit.'}catch(_){el('updateState').textContent='Update-Status konnte nicht geladen werden.'}}
+async function events(){try{const r=await fetch('/api/v1/events'),d=await r.json();el('events').textContent=d.events.map(i=>`${i.ts>1700000000?new Date(i.ts*1000).toLocaleString('de-DE'):'Uptime '+i.uptime_s+' s'} [${i.level}] ${i.code}: ${i.message}`).join('\n')||'Keine Ereignisse'}catch(_){el('events').textContent='Protokoll konnte nicht geladen werden.'}}
+el('eventsReload').onclick=events;el('eventsClear').onclick=async()=>{if(confirm('Protokoll wirklich löschen?')){const r=await post('/api/v1/events/clear','');if(r.ok)events();else status('Protokoll konnte nicht gelöscht werden.')}};
+el('restartTracker').onclick=async()=>{if(!confirm('Tracker jetzt neu starten? Offene Minutenwerte werden vorher gespeichert.'))return;try{status('Minutenpuffer wird gespeichert, Tracker startet neu …');const r=await post('/system/restart','confirm=RESTART');if(!r.ok)throw Error('HTTP '+r.status);setTimeout(()=>location.replace('/maintenance?restarted='+Date.now()),5000)}catch(e){status('Neustart fehlgeschlagen: '+e.message)}};
+el('safeShutdown').onclick=async()=>{if(!confirm('Tracker wirklich sicher herunterfahren? Zum Starten ist danach Strom Aus/Ein oder Reset nötig.'))return;try{const r=await post('/system/shutdown','confirm=SHUTDOWN');status(r.ok?'Tracker wurde sicher heruntergefahren.':'Herunterfahren fehlgeschlagen.')}catch(e){status('Herunterfahren fehlgeschlagen: '+e.message)}};
+const box=el('combinedProgress'),stage=el('combinedStage'),bar=el('combinedProgressBar'),detail=el('combinedProgressDetail'),progress=(a,b,c,d=false)=>{box.hidden=false;stage.textContent=a;stage.className=d?'error':'';bar.value=b;detail.textContent=c};
+let networkTimer;
+const startNetworkRefresh=()=>{if(!networkTimer)networkTimer=setInterval(()=>{if(!document.hidden&&!uploadBusy)network()},10000)};
+const stopNetworkRefresh=()=>{if(networkTimer){clearInterval(networkTimer);networkTimer=0}};
+const waitForRestart=async previous=>{
+  await new Promise(resolve=>setTimeout(resolve,3000));
+  for(let attempt=1;attempt<=60;attempt++){
+    try{
+      const r=await boundedFetch('/api/v1/status',{cache:'no-store'},2500);
+      if(r.ok){
+        const current=await r.json();
+        if(current.asset_manifest_valid&&(current.uptime_s<previous.uptime_s||current.firmware!==previous.firmware)){
+          progress('Update abgeschlossen',100,'Tracker ist nach dem Neustart bereit.');
+          location.replace('/maintenance?updated='+Date.now());return;
+        }
+      }
+    }catch(_){}
+    progress('4/4 Neustart wird erwartet',99,`Warte auf den Tracker … Versuch ${attempt} von 60.`);
+    await new Promise(resolve=>setTimeout(resolve,2000));
+  }
+  progress('Update angenommen – Neustart nicht bestätigt',99,'Seite später neu laden oder Diagnose prüfen.',true);
+};
+let uploadBusy=false;
+el('combinedUpdate').onsubmit=async e=>{
+  e.preventDefault();
+  const f=el('combinedBundle').files[0],b=e.target.querySelector('button');
+  if(uploadBusy)return;
+  if(!f||!f.name.toLowerCase().endsWith('.irup'))return status('Bitte ein signiertes Gesamtupdate (.irup) auswählen.');
+  if(!confirm('Firmware und Weboberfläche gemeinsam installieren?'))return;
+  uploadBusy=true;b.disabled=true;stopNetworkRefresh();
+  progress('Vorbereitung',0,'Sitzung und Tracker werden geprüft …');
+  let heartbeat=0;
   try{
-    const response=await fetch('/api/v1/product-state',{cache:'no-store'});
-    if(!response.ok)return;
-    const p=await response.json();
-    productStatus.textContent=p.message||'Bereit';
-  }catch(_){}
-}
-loadProductState();
-setInterval(loadProductState,5000);
-loadUpdate();loadEvents();
+    const csrf=await token(),state=await boundedFetch('/api/v1/status',{cache:'no-store'});
+    if(!state.ok)throw Error('Tracker-Status nicht erreichbar');
+    const previous=await state.json();
+    await new Promise((resolve,reject)=>{
+      const x=new XMLHttpRequest(),data=new FormData();data.append('file',f);
+      x.open('POST','/api/v1/update/bundle');x.setRequestHeader('X-CSRF-Token',csrf);x.timeout=900000;
+      x.upload.onloadstart=()=>progress('1/4 Upload gestartet',1,'IRUP wird übertragen …');
+      x.upload.onprogress=v=>{if(v.lengthComputable)progress('1/4 IRUP wird übertragen',Math.max(1,Math.min(90,Math.round(v.loaded/v.total*90))),`${Math.round(v.loaded/v.total*100)} % · ${v.loaded} / ${v.total} Byte`)};
+      x.upload.onload=()=>progress('2/4 Upload vollständig',92,'Firmware und Weboberfläche werden geprüft. Bitte nicht ausschalten.');
+      heartbeat=setInterval(()=>{if(bar.value>=92&&bar.value<99)detail.textContent='Prüfung und Flash laufen. Warte auf Bestätigung des Trackers …'},1000);
+      x.onload=()=>{let result;try{result=JSON.parse(x.responseText)}catch(_){}
+        if(x.status>=200&&x.status<300&&result&&result.ok)resolve();
+        else reject(Error(result&&result.error||'HTTP '+x.status));
+      };
+      x.onerror=()=>reject(Error('Verbindung während des Updates unterbrochen'));
+      x.ontimeout=()=>reject(Error('Zeitüberschreitung beim Upload'));
+      x.onabort=()=>reject(Error('Upload abgebrochen'));
+      x.send(data);
+    });
+    clearInterval(heartbeat);
+    progress('4/4 Neustart wird erwartet',99,'Update angenommen. Neustart wird geprüft …');
+    await waitForRestart(previous);
+  }catch(err){progress('Update nicht bestätigt',bar.value,err.message,true);status('Update: '+err.message)}
+  finally{clearInterval(heartbeat);uploadBusy=false;b.disabled=false;startNetworkRefresh()}
+};
+network();loadUpdate();events();startNetworkRefresh();
 })();

@@ -17,6 +17,10 @@ h2{font-size:1.15rem;margin:22px 0 12px}
 label{display:block;margin:15px 0 5px}
 input,select,button{width:100%;padding:11px;border-radius:8px;border:1px solid #456553;background:var(--card);color:var(--text)}
 input.fit{width:auto}
+.diagnostic-log-card{min-width:0;margin-top:14px}
+.diagnostic-log-card h2{margin-top:0}
+.diagnostic-log{display:block;width:100%;min-width:0;height:clamp(320px,52vh,640px);min-height:240px;padding:14px;border:1px solid #456553;border-radius:10px;background:var(--bg);color:var(--text);font:13px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre;overflow:auto;resize:vertical;tab-size:2}
+.diagnostic-log:focus{outline:2px solid var(--accent);outline-offset:2px}
 button{background:var(--accent);font-weight:700;cursor:pointer;margin-top:18px;border-color:var(--accent);transition:.15s transform,.15s filter}
 button:hover{filter:brightness(1.12)}
 button:active{transform:scale(.98)}
@@ -49,6 +53,18 @@ legend{color:var(--green);font-weight:700}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;margin:14px 0}
 .stat{background:var(--card);border:1px solid #294735;border-radius:10px;padding:12px}
 .stat strong{display:block;font-size:1.25rem;margin-top:4px}
+.diagnostic-check{min-width:0}
+.diagnostic-overview{grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr))}
+.diagnostic-check strong{font-size:1.05rem}
+.diagnostic-check small{display:block;margin-top:8px;line-height:1.5;overflow-wrap:anywhere;color:var(--muted)}
+.check-state{font-size:.8rem;font-weight:750}
+.diagnostic-check[data-state=ok]{border-color:#3d8656}
+.diagnostic-check[data-state=ok] .check-state{color:#63e68b}
+.diagnostic-check[data-state=warn]{border-color:#9a713e}
+.diagnostic-check[data-state=warn] .check-state{color:#ffb454}
+.diagnostic-check[data-state=error]{border-color:#ac5c48}
+.diagnostic-check[data-state=error] .check-state{color:#ff8d69}
+.diagnostic-check[data-state=off] .check-state{color:var(--muted)}
 .metric-comparison{font-weight:750;margin-top:7px}
 .metric-baseline{display:block;margin-top:2px;color:var(--muted);font-size:.78rem}
 .status-pill{display:inline-flex;align-items:center;gap:7px;border-radius:99px;padding:6px 10px;background:#173624;color:#a9efbd;font-weight:650}

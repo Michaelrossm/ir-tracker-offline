@@ -31,7 +31,8 @@ bool beginIrPulseJob(const uint8_t digits[4], uint16_t pulseMs,
                      uint16_t digitGapMs, bool inverted,
                      int8_t outputPin = -1) {
   const int8_t selectedPin = outputPin >= 0 ? outputPin : config.txPin;
-  if (meterCommissioningOwnsSerial() || selectedPin < 0 || selectedPin > 10 || irPulse.active ||
+    if (meterCommissioningOwnsSerial() || meterRawCapture.available ||
+      selectedPin < 0 || selectedPin > 10 || irPulse.active ||
       gpioScan.active || selectedPin == config.rxPin)
     return false;
   if (activeD0.active) finishActiveD0Attempt();
@@ -52,7 +53,9 @@ bool beginIrPulseJob(const uint8_t digits[4], uint16_t pulseMs,
 }
 
 bool beginIrPulseCount(uint8_t count, uint16_t pulseMs, bool inverted) {
-  if (meterCommissioningOwnsSerial() || !count || config.txPin < 0 || irPulse.active) return false;
+  if (meterCommissioningOwnsSerial() || meterRawCapture.available || !count ||
+      config.txPin < 0 || irPulse.active)
+    return false;
   meterSerial.end();
   pinMode(config.txPin, OUTPUT);
   irPulse = {};
@@ -72,7 +75,8 @@ bool beginIrPulseCount(uint8_t count, uint16_t pulseMs, bool inverted) {
 
 void handleApatorUnlock() {
   if (!requireAdmin()) return;
-  if (meterCommissioningOwnsSerial() || apatorUnlock.active || irPulse.active) {
+  if (meterCommissioningOwnsSerial() || meterRawCapture.available ||
+      apatorUnlock.active || irPulse.active) {
     server.send(409, "application/json",
                 "{\"error\":\"ir_sequence_already_running\"}");
     return;
@@ -242,7 +246,7 @@ void handleIrVisibleTest() {
   if (!requireAdmin()) return;
   if (meterCommissioningOwnsSerial() || config.txPin < 0 ||
       config.txPin > 10 || config.txPin == config.rxPin || irPulse.active ||
-      gpioScan.active) {
+      gpioScan.active || meterRawCapture.available) {
     server.send(409, "application/json",
                 "{\"error\":\"ir_output_busy_or_disabled\"}");
     return;
@@ -297,6 +301,7 @@ void handleGpioOutputTest() {
 struct DigitalSample {
   uint16_t highPermille = 0;
   uint16_t transitions = 0;
+  uint32_t sampleCount = 0;
 };
 
 DigitalSample sampleDigitalPin(int8_t pin, uint32_t durationUs = 50000) {
@@ -320,6 +325,7 @@ DigitalSample sampleDigitalPin(int8_t pin, uint32_t durationUs = 50000) {
       yield();
     }
   }
+  result.sampleCount = total;
   if (total) result.highPermille = high * 1000U / total;
   return result;
 }
@@ -327,7 +333,8 @@ DigitalSample sampleDigitalPin(int8_t pin, uint32_t durationUs = 50000) {
 void handleGpioTxScan() {
   if (!requireAdmin()) return;
   const int rx = server.arg("rx").toInt();
-  if (meterCommissioningOwnsSerial() || !server.hasArg("rx") || !trackerGpioAvailable(rx) || gpioScan.active ||
+  if (meterCommissioningOwnsSerial() || meterRawCapture.available ||
+      !server.hasArg("rx") || !trackerGpioAvailable(rx) || gpioScan.active ||
       irPulse.active) {
     server.send(400, "application/json", "{\"error\":\"invalid_rx_or_busy\"}");
     return;

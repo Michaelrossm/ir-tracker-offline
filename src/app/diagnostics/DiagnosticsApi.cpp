@@ -261,12 +261,37 @@ String selfTestJson() {
                  ? "W5500 erkannt, aber kein DHCP-Netzwerk verfügbar"
                  : "Kein W5500 erkannt; WLAN-Betrieb bleibt aktiv"),
       first);
-  add("wifi", "WLAN", WiFi.status() == WL_CONNECTED ? "ok" : "warn",
-      WiFi.status() == WL_CONNECTED
+  const bool wifiUp = wifiConnected();
+  const bool wifiIntentionallyOff =
+      ethernet.connected() && !config.wifiParallelLan && !accessPointMode;
+  add("wifi", "WLAN", wifiUp ? "ok" : (wifiIntentionallyOff ? "off" : "warn"),
+      wifiUp
           ? WiFi.SSID() + " (" + String(WiFi.RSSI()) +
                 " dBm), TX " + String(wifiTxPowerDbm(), 1) + " dBm"
-          : "Nicht mit dem Heim-WLAN verbunden",
+          : (accessPointMode ? "Setup-Hotspot aktiv; kein Heim-WLAN verbunden"
+                             : (wifiIntentionallyOff ? "Ausgeschaltet: LAN hat Vorrang"
+                                                     : "Nicht mit dem Heim-WLAN verbunden")),
       first);
+  const SmlParser::Diagnostics activeSml = smlParser.diagnostics();
+  add("parser", "Aktiver Parser", "ok",
+      String("Aktiv: ") +
+          (shouldFeedSmlParser() ? (shouldFeedD0Parser() ? "SML + D0 (Suche)" : "SML")
+                                : (shouldFeedD0Parser() ? "D0 / IEC 62056" : "kein passiver Parser")) +
+          "; eingestellt: " + meterProtocolName(config.meterProtocol) +
+          "; erkannt: " + meterProtocolName(meter.detectedProtocol) +
+          (shouldFeedSmlParser() ? (activeSml.onePassActive ? "; SML One-Pass" : "; SML Legacy") : ""), first);
+  add("serial", "IR-Eingang / UART", meterFresh ? "ok" : "warn",
+      String("Konfiguriert: RX GPIO ") + String(config.rxPin) + ", " + String(config.baud) +
+          " Baud, " + (config.meterRxInverted ? "invertiert" : "nicht invertiert") +
+          "; Bytes: " + String(meter.bytes) + "; Telegramme: " + String(meter.telegrams), first);
+  add("ir_output", "IR-Sender", config.txPin < 0 ? "off" : "ok",
+      config.txPin < 0 ? String("Deaktiviert; kein TX-GPIO eingestellt")
+                       : String("TX GPIO ") + String(config.txPin) +
+                             (irPulse.active ? "; sendet gerade" : "; bereit (kein Sendetest)"), first);
+  add("modbus", "Modbus TCP", !config.modbusTcp ? "off" : (modbusMeterRunning() ? "ok" : "warn"),
+      !config.modbusTcp ? String("Deaktiviert")
+                       : String(modbusMeterRunning() ? "Aktiv" : "Nicht gestartet") +
+                             "; Verbindungen: " + String(modbusMeterConnections()), first);
   add("wifi_eco", "WLAN-Energiesparen",
       wifiTxPowerRuntimeFault || wifiModeErrors ? "warn" : "ok",
       accessPointMode
@@ -363,6 +388,16 @@ String meterReportJson() {
   json += "\"telegram_fresh\":" + String(fresh ? "true" : "false") + ",";
   json += "\"telegram_count\":" + String(meter.telegrams) + ",";
   json += "\"rx_bytes\":" + String(meter.bytes) + ",";
+    json += "\"rx_config\":{";
+    json += "\"rx_gpio\":" + String(config.rxPin) + ",";
+    json += "\"rx_inverted\":" +
+      String(config.meterRxInverted ? "true" : "false") + ",";
+    json += "\"tx_gpio\":" + String(config.txPin) + ",";
+    json += "\"configured_baud\":" + String(config.baud) + ",";
+    json += "\"runtime_baud\":" + String(meterBaud()) + ",";
+    json += "\"configured_protocol\":\"" +
+      String(meterProtocolName(config.meterProtocol)) + "\"},";
+    json += "\"auto_commissioning\":" + meterCommissioningJson() + ",";
   json += "\"parse_errors\":" + String(meter.parseErrors) + ",";
   json += "\"crc_errors\":" + String(meter.crcErrors) + ",";
   json += "\"sml_crc_errors\":" + String(meter.smlCrcErrors) + ",";
@@ -603,8 +638,11 @@ String supportReportText(bool technical, bool privacySafe = false) {
                                         : "legacy-qualifikation");
     report += "\n=== TECHNISCHE DETAILS ===\n";
     report += "RX-GPIO: " + String(config.rxPin) + "\n";
+    report += "RX invertiert: " +
+          String(config.meterRxInverted ? "ja" : "nein") + "\n";
     report += "TX-GPIO: " + String(config.txPin) + "\n";
     report += "Baudrate: " + String(meterBaud()) + "\n";
+    report += "Auto-Suche aktuell: " + meterCommissioningJson() + "\n";
     report += "Telegrammlänge: " + String(lastTelegram.size()) + " Bytes\n";
     report += "OBIS 1.8.0 Bezug: " +
               String(std::isfinite(meter.importKwh) ? "vorhanden" : "fehlt") +

@@ -18,9 +18,9 @@ void startAccessPoint() {
   char suffix[5];
   snprintf(suffix, sizeof(suffix), "%04X", static_cast<unsigned>(chip & 0xffff));
   String apName = "IR-Tracker-Setup-" + String(suffix);
-  // WPA2 requires >= 8 characters. A short (6-7 char) LAN/admin password
-  // must not break the original setup hotspot. The original per-device
-  // IRTracker-XXXX initial password remains valid for the hotspot in that case.
+  // WPA2 requires >= 8 characters. The fresh-install default "Passwort"
+  // meets that requirement; a shorter custom admin password must not break
+  // the setup hotspot.
   String apPassword = localAdminPassword();
   if (apPassword.length() < 8) {
     apPassword = "IRTracker-" + String(suffix);
@@ -70,8 +70,10 @@ bool wifiOffScheduleActive() {
 }
 
 void stopWifiForEcoSchedule() {
-  if (mqtt.connected()) mqtt.disconnect();
-  mqttNetwork.stop();
+  if (!ethernet.connected()) {
+    if (mqtt.connected()) mqtt.disconnect();
+    mqttNetwork.stop();
+  }
   if (accessPointMode) {
     dns.stop();
     WiFi.softAPdisconnect(true);
@@ -182,9 +184,69 @@ void manageWifi() {
   static bool wasConnected = false;
   static bool wasEthernetConnected = false;
   static bool previousPrimaryEthernet = false;
+  static bool wifiSuppressedForEthernet = false;
   const bool connected = WiFi.status() == WL_CONNECTED;
   const bool ethernetConnected = ethernet.connected();
   const bool anyNetworkConnected = connected || ethernetConnected;
+
+  // Route changes and time synchronization also apply in LAN-only mode and
+  // during scheduled WLAN shutdown. Do this before either early return.
+  if (ethernetConnected != wasEthernetConnected) {
+    if (ethernetConnected) {
+      eventLog.add("INFO", "ETHERNET_CONNECTED",
+                   "LAN verbunden: " + ethernet.localIP().toString());
+      stopAccessPoint();
+    } else {
+      requestCpuBoost("lan_fallback");
+      eventLog.add("WARN", "ETHERNET_LOST", "LAN-Verbindung verloren");
+    }
+    wasEthernetConnected = ethernetConnected;
+  }
+  if (ethernetConnected != previousPrimaryEthernet) {
+    if (mqtt.connected()) mqtt.disconnect();
+    mqttNetwork.stop();
+    lastMqttAttemptMs = 0;
+    previousPrimaryEthernet = ethernetConnected;
+  }
+  if (anyNetworkConnected && !ntpConfigured) {
+    configTzTime(config.timezone.c_str(), "fritz.box", "pool.ntp.org",
+                 "time.cloudflare.com");
+    ntpConfigured = true;
+  }
+
+  // LAN remains the preferred data path. The user can explicitly keep WLAN
+  // online in parallel; otherwise turn it off while LAN is healthy to avoid
+  // unnecessary radio traffic and a second DHCP/client connection.
+  if (ethernetConnected && !config.wifiParallelLan) {
+    if (!wifiSuppressedForEthernet) {
+      if (accessPointMode) stopAccessPoint();
+      WiFi.disconnect(false, false);
+      if (!WiFi.mode(WIFI_OFF)) ++wifiModeErrors;
+      wifiConnectedSinceMs = 0;
+      wifiCandidateStartedMs = 0;
+      lastWifiPowerEvaluateMs = 0;
+      wifiSuppressedForEthernet = true;
+      eventLog.add("INFO", "WIFI_LAN_EXCLUSIVE",
+                   "WLAN bei aktivem LAN nach Einstellung abgeschaltet");
+    }
+#if IR_TRACKER_ENABLE_MDNS
+    syncMdnsDiscovery();
+#endif
+    wasConnected = false;
+    return;
+  }
+  if (wifiSuppressedForEthernet) {
+    if (!WiFi.mode(WIFI_STA)) ++wifiModeErrors;
+    wifiScheduledOff = false;
+    wifiTried = 0;
+    wifiCandidate = 0;
+    wifiCandidateStartedMs = 0;
+    lastWifiAttemptMs = 0;
+    wifiSuppressedForEthernet = false;
+    eventLog.add("INFO", "WIFI_PARALLEL_ENABLED",
+                 "WLAN-Verbindung wird zusätzlich zu LAN aufgebaut");
+    beginNextKnownWifi();
+  }
 
   const bool scheduleOff = wifiOffScheduleActive();
   if (scheduleOff) {
@@ -202,32 +264,6 @@ void manageWifi() {
     return;
   }
 
-  if (ethernetConnected != wasEthernetConnected) {
-    if (ethernetConnected) {
-      eventLog.add("INFO", "ETHERNET_CONNECTED",
-                   "LAN verbunden: " + ethernet.localIP().toString());
-      stopAccessPoint();
-    } else if (wasEthernetConnected) {
-      requestCpuBoost("lan_fallback");
-      eventLog.add("WARN", "ETHERNET_LOST",
-                   "LAN-Verbindung verloren, WLAN übernimmt");
-    }
-  }
-
-  // Existing TCP sessions cannot migrate between interfaces. Reconnect MQTT
-  // once when the preferred route changes; all other requests are short-lived.
-  if (ethernetConnected != previousPrimaryEthernet) {
-    if (mqtt.connected()) mqtt.disconnect();
-    mqttNetwork.stop();
-    lastMqttAttemptMs = 0;
-    previousPrimaryEthernet = ethernetConnected;
-  }
-
-  if (anyNetworkConnected && !ntpConfigured) {
-    configTzTime(config.timezone.c_str(), "fritz.box", "pool.ntp.org",
-                 "time.cloudflare.com");
-    ntpConfigured = true;
-  }
   if (connected) {
     if (!wasConnected) {
       stopAccessPoint();

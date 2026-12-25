@@ -45,6 +45,22 @@ def main() -> None:
     status, _ = request(base + "/api/v1/raw")
     assert status == 401, f"/api/v1/raw without admin returned {status}"
 
+    for path in (
+        "/api/v1/status",
+        "/v1/json",
+        "/status",
+        "/api/v1/ir-peer/status",
+        "/api/v1/rx-signal-test",
+        "/api/v1/raw-capture?capture_id=1",
+    ):
+        status, _ = request(base + path)
+        assert status == 401, f"{path} without admin returned {status}"
+
+    status, _ = request(
+        base + "/api/v1/raw-capture/start", method="POST", data=b""
+    )
+    assert status == 401, f"raw capture start without admin returned {status}"
+
     status, payload = request(base + "/api/v1/raw", args.user, args.password)
     assert status == 200, f"/api/v1/raw with admin returned {status}"
     raw = json.loads(payload)

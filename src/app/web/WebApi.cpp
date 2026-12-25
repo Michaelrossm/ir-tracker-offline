@@ -17,6 +17,12 @@ void setupRoutes() {
   const char *securityHeaders[] = {
       "Origin", "Referer", "Authorization", "X-CSRF-Token", "Cookie"};
   server.collectHeaders(securityHeaders, 5);
+  auto isLocalPeer = []() -> bool {
+    IPAddress local;
+    const IPAddress remote = server.client().remoteIP();
+    return local.fromString(primaryNetworkIp()) && remote[0] == local[0] &&
+           remote[1] == local[1] && remote[2] == local[2];
+  };
   server.on("/assets/common.css", HTTP_GET, [] {
     servePartitionAsset("/assets/common.css", "text/css; charset=utf-8");
   });
@@ -72,7 +78,7 @@ void setupRoutes() {
       "<p>Bitte <a href='http://192.168.4.1/setup'>Einstellungen öffnen</a>. "
       "Wenn kein Anmeldedialog erscheint, diese Adresse in Chrome/Safari öffnen.</p>"
       "<p>Benutzername: admin. Das anfängliche Gerätepasswort lautet "
-      "IRTracker-XXXX (XXXX sind die letzten vier Zeichen der Tracker-Kennung). "
+      "Passwort. "
       "Nach einer Passwortänderung gilt das eingestellte Admin-Passwort.</p>"
       "</body></html>");
   };
@@ -199,14 +205,123 @@ void setupRoutes() {
     server.sendHeader("Cache-Control", "no-store");
     server.send(200, "application/json", irHardwareTestJson());
   });
+  server.on("/api/v1/ir-hardware-test/send", HTTP_POST, [] {
+    if (!requireAdmin()) return;
+    if (otaMeasurementMode) {
+      server.send(409, "application/json", "{\"error\":\"ota_active\"}");
+      return;
+    }
+    if (!startIrPeerTransmitterTest()) {
+      server.send(409, "application/json", "{\"error\":\"ir_test_busy_or_tx_missing\"}");
+      return;
+    }
+    server.sendHeader("Cache-Control", "no-store");
+    server.send(200, "application/json", irHardwareTestJson());
+  });
   server.on("/api/v1/ir-hardware-test", HTTP_GET, [] {
     if (!requireAdmin()) return;
     server.sendHeader("Cache-Control", "no-store");
     server.send(200, "application/json", irHardwareTestJson());
   });
+  server.on("/api/v1/rx-signal-test", HTTP_GET, [] {
+    if (!requireAdmin()) return;
+    if (otaMeasurementMode || meterCommissioningOwnsSerial() ||
+        gpioScan.active || irPulse.active || apatorUnlock.active ||
+        activeD0.active) {
+      server.send(409, "application/json", "{\"error\":\"rx_test_busy\"}");
+      return;
+    }
+    if (!trackerGpioAvailable(config.rxPin)) {
+      server.send(409, "application/json", "{\"error\":\"rx_gpio_unavailable\"}");
+      return;
+    }
+
+    const uint32_t bytesBefore = meter.bytes;
+    const uint32_t telegramsBefore = meter.telegrams;
+    const uint32_t parseErrorsBefore = meter.parseErrors;
+    const uint32_t crcErrorsBefore = meter.crcErrors;
+    const uint32_t startedUs = micros();
+    const DigitalSample sample = sampleDigitalPin(config.rxPin, 10000UL);
+    const uint32_t elapsedUs = micros() - startedUs;
+    serviceMeterInput();
+
+    const uint32_t receivedBytes = meter.bytes - bytesBefore;
+    const uint32_t validTelegrams = meter.telegrams - telegramsBefore;
+    const uint32_t parseErrors = meter.parseErrors - parseErrorsBefore;
+    const uint32_t crcErrors = meter.crcErrors - crcErrorsBefore;
+    const char *diagnosis = !sample.transitions
+                                ? "rx_static_during_sample"
+                                : !receivedBytes
+                                      ? "pin_toggles_without_uart_bytes"
+                                      : !validTelegrams
+                                            ? "uart_bytes_without_telegram"
+                                            : "telegram_received";
+        String json = "{\"sample_window_us\":10000,";
+        json += "\"sample_count\":" + String(sample.sampleCount) + ",";
+        json += "\"sample_interval_us\":" +
+          String(sample.sampleCount ? elapsedUs / sample.sampleCount : 0) + ",";
+    json += "\"elapsed_us\":" + String(elapsedUs) + ",";
+    json += "\"rx_gpio\":" + String(config.rxPin) + ",";
+    json += "\"rx_inverted\":" +
+            String(config.meterRxInverted ? "true" : "false") + ",";
+    json += "\"baud\":" + String(meterBaud()) + ",";
+    json += "\"protocol\":\"" +
+            String(meterProtocolName(config.meterProtocol)) + "\",";
+    json += "\"high_permille\":" + String(sample.highPermille) + ",";
+    json += "\"transitions\":" + String(sample.transitions) + ",";
+    json += "\"rx_bytes\":" + String(receivedBytes) + ",";
+    json += "\"valid_telegrams\":" + String(validTelegrams) + ",";
+    json += "\"parse_errors\":" + String(parseErrors) + ",";
+    json += "\"crc_errors\":" + String(crcErrors) + ",";
+    json += "\"diagnosis\":\"" + String(diagnosis) + "\"}";
+    server.sendHeader("Cache-Control", "no-store");
+    server.send(200, "application/json", json);
+  });
+  server.on("/api/v1/ir-peer-test", HTTP_POST, [] {
+    if (!requireAdmin()) return;
+    const String receiver = server.arg("receiver_ip");
+    const String sender = server.arg("sender_ip");
+    server.sendHeader("Cache-Control", "no-store");
+    server.send(200, "application/json", runAutomaticPeerTest(receiver, sender));
+  });
+  server.on("/api/v1/ir-peer-test/status", HTTP_GET, [] {
+    if (!requireAdmin()) return;
+    server.sendHeader("Cache-Control", "no-store");
+    server.send(200, "application/json",
+                automaticPeerTestStatus(server.arg("receiver_ip")));
+  });
+  // These three endpoints are intentionally password-free so two trackers can
+  // test each other automatically. They accept only peers on the same /24 and
+  // only start observation or emit the fixed non-meter test pattern.
+  server.on("/api/v1/ir-peer/start-receiver", HTTP_POST, [isLocalPeer] {
+    if (!isLocalPeer()) { server.send(403, "application/json", "{\"error\":\"local_peer_only\"}"); return; }
+    if (!requireAdmin()) return;
+    startIrHardwareTest();
+    server.send(200, "application/json", irHardwareTestJson());
+  });
+  server.on("/api/v1/ir-peer/send-reference", HTTP_POST, [isLocalPeer] {
+    if (!isLocalPeer()) { server.send(403, "application/json", "{\"error\":\"local_peer_only\"}"); return; }
+    if (!requireAdmin()) return;
+    if (!startIrPeerTransmitterTest()) { server.send(409, "application/json", "{\"error\":\"ir_test_busy_or_tx_missing\"}"); return; }
+    server.send(200, "application/json", irHardwareTestJson());
+  });
+  server.on("/api/v1/ir-peer/status", HTTP_GET, [isLocalPeer] {
+    if (!isLocalPeer()) { server.send(403, "application/json", "{\"error\":\"local_peer_only\"}"); return; }
+    if (!requireAdmin()) return;
+    server.send(200, "application/json", irHardwareTestJson());
+  });
   server.on("/api/v1/selftest", HTTP_GET, [] {
     if (requireAdmin())
       server.send(200, "application/json", selfTestJson());
+  });
+  server.on("/api/v1/meter-search/start", HTTP_POST, [] {
+    if (!requireAdmin()) return;
+    if (!restartMeterCommissioning()) {
+      server.send(409, "application/json",
+                  "{\"error\":\"meter_search_busy_or_not_auto\"}");
+      return;
+    }
+    server.send(202, "application/json", meterCommissioningJson());
   });
   server.on("/api/v1/meter-report", HTTP_GET, [] {
     if (requireAdmin())
@@ -270,6 +385,89 @@ void setupRoutes() {
     sendIntegrationJson(
         "{\"encoding\":\"hex\",\"length\":" + String(lastTelegram.size()) +
         ",\"data\":\"" + bytesToHex(lastTelegram) + "\"}");
+  });
+  server.on("/api/v1/raw-capture/start", HTTP_POST, [] {
+    if (!requireAdmin()) return;
+    serviceRawMeterCapture();
+    if (otaMeasurementMode || meterCommissioning.active || gpioScan.active ||
+        activeD0.active || irPulse.active || apatorUnlock.active ||
+        meterRawCapture.available) {
+      server.send(409, "application/json",
+                  "{\"error\":\"raw_capture_busy\"}");
+      return;
+    }
+    if (!trackerGpioAvailable(config.rxPin)) {
+      server.send(409, "application/json",
+                  "{\"error\":\"raw_capture_rx_unavailable\"}");
+      return;
+    }
+    if (!beginRawMeterCapture()) {
+      server.send(409, "application/json",
+                  "{\"error\":\"raw_capture_busy\"}");
+      return;
+    }
+    server.sendHeader("Cache-Control", "no-store");
+    server.send(202, "application/json",
+                "{\"capture_id\":" + String(meterRawCapture.id) +
+                    ",\"window_ms\":" + String(kRawMeterCaptureWindowMs) +
+                    ",\"max_lifetime_ms\":" +
+                    String(kRawMeterCaptureLifetimeMs) +
+                    ",\"capacity_bytes\":" +
+                    String(kRawMeterCaptureCapacity) +
+                    ",\"rx_gpio\":" + String(meterRawCapture.rxPin) +
+                    ",\"rx_inverted\":" +
+                    String(meterRawCapture.rxInverted ? "true" : "false") +
+                    ",\"baud\":" + String(meterRawCapture.baud) +
+                    ",\"protocol\":\"" +
+                    String(meterProtocolName(meterRawCapture.protocol)) +
+                    "\"}");
+  });
+  server.on("/api/v1/raw-capture", HTTP_GET, [] {
+    if (!requireAdmin()) return;
+    serviceRawMeterCapture();
+    const uint32_t requestedId = server.arg("capture_id").toInt();
+    if (!meterRawCapture.available || requestedId != meterRawCapture.id) {
+      if (requestedId && requestedId == meterRawCapture.expiredId) {
+        server.send(410, "application/json",
+                    "{\"error\":\"raw_capture_expired\"}");
+      } else {
+        server.send(404, "application/json",
+                    "{\"error\":\"raw_capture_not_found\"}");
+      }
+      return;
+    }
+    const long requestedOffset = server.arg("offset").toInt();
+    if (requestedOffset < 0 ||
+        static_cast<size_t>(requestedOffset) > meterRawCapture.retainedBytes) {
+      server.send(416, "application/json",
+                  "{\"error\":\"raw_capture_offset_invalid\"}");
+      return;
+    }
+    const size_t offset = static_cast<size_t>(requestedOffset);
+    const size_t chunkBytes = std::min(
+        kRawMeterCaptureChunkBytes, meterRawCapture.retainedBytes - offset);
+    const uint32_t elapsedMs = millis() - meterRawCapture.startedMs;
+    String json;
+    json.reserve(chunkBytes * 2 + 256);
+    json = "{\"capture_id\":" + String(meterRawCapture.id) +
+           ",\"active\":" +
+           String(meterRawCapture.active ? "true" : "false") +
+           ",\"elapsed_ms\":" + String(elapsedMs) +
+           ",\"rx_gpio\":" + String(meterRawCapture.rxPin) +
+           ",\"rx_inverted\":" +
+           String(meterRawCapture.rxInverted ? "true" : "false") +
+           ",\"baud\":" + String(meterRawCapture.baud) +
+           ",\"protocol\":\"" +
+           String(meterProtocolName(meterRawCapture.protocol)) +
+           "\",\"observed_bytes\":" + String(meterRawCapture.observedBytes) +
+           ",\"retained_bytes\":" + String(meterRawCapture.retainedBytes) +
+           ",\"dropped_bytes\":" + String(meterRawCapture.droppedBytes) +
+           ",\"offset\":" + String(offset) +
+           ",\"next_offset\":" + String(offset + chunkBytes) +
+           ",\"data_hex\":\"" +
+           hexBytes(meterRawCapture.bytes + offset, chunkBytes) + "\"}";
+    server.sendHeader("Cache-Control", "no-store");
+    server.send(200, "application/json", json);
   });
   server.on("/metrics", HTTP_GET, [] {
     if (requireApiAccess())

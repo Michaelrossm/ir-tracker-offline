@@ -19,9 +19,9 @@ String maintenanceTabs(const bool diagnostics, const bool factory = false) {
   String tabs = String(F("<div class='subnav' aria-label='Wartungsbereiche'>"
                   "<a href='/maintenance'")) +
          (diagnostics || factory ? "" : " class='active'") +
-         F(">Backup &amp; System</a><a href='/maintenance/diagnostics'") +
+         F(">System &amp; Updates</a><a href='/maintenance/diagnostics'") +
          (diagnostics && !factory ? " class='active'" : "") +
-         F(">Diagnose &amp; Zähler</a>");
+         F(">Diagnose</a>");
 #if IR_TRACKER_ENABLE_FACTORY_TEST
   tabs += String(F("<a href='/maintenance/factory-test'")) +
           (factory ? " class='active'" : "") + F(">Werksprüfung</a>");

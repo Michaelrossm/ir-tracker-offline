@@ -139,6 +139,9 @@ String statusJson() {
   json += "\"wifi_power_save_configured\":";
   json += String(config.wifiPowerSave ? "true" : "false");
   json += ",";
+  json += "\"wifi_parallel_lan_configured\":";
+  json += String(config.wifiParallelLan ? "true" : "false");
+  json += ",";
   json += "\"adaptive_wifi_power\":";
   json += String(config.adaptiveWifiPower ? "true" : "false");
   json += ",";
@@ -260,7 +263,9 @@ String statusJson() {
   json += ",";
   json += "\"history_ready\":";
   json += String(history.ready() ? "true" : "false");
-  json += ",\"history_read_only\":";
+  json += ",\"history_error\":\"";
+  json += history.error();
+  json += "\",\"history_read_only\":";
   json += history.readOnly() ? "true" : "false";
   json += ",";
   json += "\"debug_storage_ready\":";

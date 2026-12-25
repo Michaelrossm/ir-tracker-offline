@@ -37,6 +37,9 @@ class NativeRuntimeTests(unittest.TestCase):
     def test_history_capacity(self):
         self._run_source("history_capacity.cpp")
 
+    def test_history_broken_tier(self):
+        self._run_source("history_broken_tier.cpp")
+
     def test_history_compact_stage(self):
         self._run_source("history_compact_stage.cpp")
 

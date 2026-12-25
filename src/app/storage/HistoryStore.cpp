@@ -18,15 +18,59 @@ bool HistoryStore::begin() {
     if (partitionIsBlank(partition))
       mounted_ = LittleFS.begin(true, "/history", 10, "history");
   }
-  if (!mounted_) return false;
-  if (!recoverCompactWrite() || !recoverCompactShrink()) { mounted_ = false; return false; }
+  failure_ = "";
+  if (!mounted_) { failure_ = "mount"; return false; }
+  // A pending journal touches live blocks: without it nothing may be written.
+  if (!recoverCompactWrite() || !recoverCompactShrink()) {
+    mounted_ = false;
+    failure_ = "recovery";
+    return false;
+  }
+  size_t usable = 0;
   for (auto &tier : tiers_) {
-    if (!loadHeader(tier)) {
-      mounted_ = false;
-      return false;
+    tier.broken = !loadHeader(tier);
+    if (tier.broken) tier.header = {};
+    else ++usable;
+  }
+  if (!usable) mounted_ = false;
+  return mounted_;
+}
+
+bool HistoryStore::quarantineBroken() {
+  if (!mounted_ || readOnly()) return false;
+  bool replacedAny = false;
+  for (auto &tier : tiers_) {
+    if (!tier.broken) continue;
+    const String aside = String(tier.path) + ".bad";
+    if (LittleFS.exists(aside.c_str()) ||
+        !LittleFS.rename(tier.path, aside.c_str())) continue;
+    tier.broken = !loadHeader(tier);
+    if (tier.broken) tier.header = {};
+    tier.replaced = !tier.broken;
+    replacedAny |= tier.replaced;
+  }
+  return replacedAny;
+}
+
+bool HistoryStore::anyBroken() const {
+  for (const auto &tier : tiers_)
+    if (tier.broken) return true;
+  return false;
+}
+
+String HistoryStore::error() const {
+  if (failure_[0]) return failure_;
+  String names, replaced;
+  for (const auto &tier : tiers_) {
+    if (tier.broken) {
+      names += names.length() ? "," : "tier:";
+      names += tier.path + 1;
+    } else if (tier.replaced) {
+      replaced += replaced.length() ? "," : "replaced:";
+      replaced += tier.path + 1;
     }
   }
-  return true;
+  return names.length() ? names : replaced;
 }
 
 bool HistoryStore::loadHeader(TierState &tier) {
@@ -161,7 +205,7 @@ bool HistoryStore::validRecord(const Record &record) const {
 }
 
 bool HistoryStore::writeRecord(TierState &tier, const Record &record) {
-  if (!validRecord(record)) return false;
+  if (tier.broken || !validRecord(record)) return false;
   if (tier.header.magic == HistoryBlockCodec::kMagic) return writeCompact(tier, record);
   File file = LittleFS.open(tier.path, "r+");
   if (!file) return false;
@@ -201,6 +245,7 @@ bool HistoryStore::writeRecord(TierState &tier, const Record &record) {
 
 void HistoryStore::updateTier(TierState &tier, uint32_t epoch, double powerW,
                               double importKwh, double exportKwh) {
+  if (tier.broken) return;
   const uint32_t bucket = epoch - epoch % tier.seconds;
   Aggregate &aggregate = tier.aggregate;
   // A past clock correction must not overwrite newer archive data.  A cursor
@@ -249,6 +294,7 @@ bool HistoryStore::forEach(Tier tierId, uint32_t since, uint32_t until,
                            const RecordCallback &callback) {
   if (!mounted_) return false;
   TierState &tier = state(tierId);
+  if (tier.broken) return true;
   if (tier.header.magic == HistoryBlockCodec::kMagic)
     return forEachCompact(tier, since, until, callback);
   File file = LittleFS.open(tier.path, "r");
@@ -367,7 +413,9 @@ bool HistoryStore::clear(Tier tierId) {
   TierState &tier = state(tierId);
   if (LittleFS.exists(tier.path) && !LittleFS.remove(tier.path)) return false;
   tier.aggregate = {};
-  return loadHeader(tier);
+  // An explicit clear is the user's repair for an unreadable file.
+  tier.broken = !loadHeader(tier);
+  return !tier.broken;
 }
 
 bool HistoryStore::flushPending(Tier tierId) {
@@ -553,9 +601,11 @@ bool HistoryStore::stageCompactCopy(Tier tierId) {
   const uint32_t expectedRecords = records;
   const uint64_t bytes = uint64_t(blocks) * kBlockBytes;
   const size_t used = LittleFS.usedBytes(), total = LittleFS.totalBytes();
-  // Reserve is deliberately conservative; a successful preflight alone is not
-  // proof of LittleFS full-disk behavior. Every write/read is checked below.
-  if (total < used || bytes + 8192 > total - used || LittleFS.exists(target)) return false;
+  // Never use the last LittleFS erase/directory-pair headroom for a staged
+  // replacement.  Deferring a near-full legacy archive preserves its active
+  // source; attempting the copy could corrupt filesystem metadata.
+  if (total < used || bytes + kCompactMigrationFilesystemReserveBytes > total - used ||
+      LittleFS.exists(target)) return false;
 
   std::unique_ptr<uint8_t[]> buffer(new (std::nothrow) uint8_t[kBlockBytes]);
   if (!buffer) return false;
@@ -563,8 +613,17 @@ bool HistoryStore::stageCompactCopy(Tier tierId) {
   if (!output) return false;
   blocks = records = 0;
   const auto writeBlock = [&]() {
-    return unchanged() && seal(buffer.get(), kBlockBytes) &&
-           output.write(buffer.get(), kBlockBytes) == kBlockBytes;
+    if (!unchanged() || !seal(buffer.get(), kBlockBytes) ||
+        output.write(buffer.get(), kBlockBytes) != kBlockBytes)
+      return false;
+#ifdef ARDUINO
+    output.flush();
+#endif
+    // A migration can read a sizeable legacy ring. Yield only between fully
+    // staged blocks; the active source remains untouched until verification.
+    if (serviceHook_) serviceHook_();
+    delay(0);
+    return true;
   };
   ok = true;
   const bool scanned = forEachMigrationRecord(tierId, [&](const Record &record) {
@@ -690,6 +749,12 @@ bool HistoryStore::forEachCompact(TierState &tier, uint32_t since,
     if (wraps > 1 || (wraps && prior >= firstStart)) return false;
     tier.header.writeIndex = first;
     tier.header.generation = blocks;
+    // The physical order of this compact archive was just validated. Keep
+    // that result in RAM: without it every web/history request rescans all
+    // flash blocks before serving a response, which can stall the single
+    // WebServer task for seconds on a full history.
+    tier.orderKnown = true;
+    tier.ordered = true;
   }
   const auto readLogical = [&](size_t index) { return readBlock((first + index) % blocks); };
   // begin() validates the entire immutable archive first. Range queries then

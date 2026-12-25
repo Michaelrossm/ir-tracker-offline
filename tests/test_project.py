@@ -305,6 +305,74 @@ class ProjectSecurityTests(unittest.TestCase):
         self.assertIn("++comparisonMismatches_", sml_source)
         self.assertIn("++sentinelComparisons_", sml_source)
 
+    def test_rx_diagnostics_are_observational_and_expose_runtime_config(self):
+        diagnostics = (ROOT / "src/app/diagnostics/DiagnosticsApi.cpp").read_text(
+            encoding="utf-8"
+        )
+        meter_report = diagnostics[
+            diagnostics.index("String meterReportJson()") :
+            diagnostics.index("void appendDiagnosticPhase")
+        ]
+        for field in (
+            "rx_config", "rx_inverted", "runtime_baud", "auto_commissioning",
+        ):
+            self.assertIn(field, meter_report)
+
+        commissioning = (
+            ROOT / "src/app/meter/MeterAutoCommissioning.cpp"
+        ).read_text(encoding="utf-8")
+        config_manager = (ROOT / "src/app/core/ConfigManager.cpp").read_text(
+            encoding="utf-8"
+        )
+        maintenance_web = (ROOT / "src/app/web/MaintenanceWeb.cpp").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn('"scan_gpio9", false', config_manager)
+        self.assertIn('!config.autoScanGpio9', commissioning)
+        self.assertIn('server.hasArg("scan_gpio9")', maintenance_web)
+        for field in (
+            "candidate_index", "candidate_rx_gpio", "candidate_framing",
+            "candidate_rx_inverted", "scan_gpio9_enabled",
+        ):
+            self.assertIn(field, commissioning)
+
+        web_api = (ROOT / "src/app/web/WebApi.cpp").read_text(encoding="utf-8")
+        route_start = web_api.index('server.on("/api/v1/rx-signal-test"')
+        route_end = web_api.index('server.on("/api/v1/ir-peer-test"', route_start)
+        rx_test_route = web_api[route_start:route_end]
+        self.assertIn("requireAdmin()", rx_test_route)
+        self.assertIn("sampleDigitalPin(config.rxPin, 10000UL)", rx_test_route)
+        self.assertIn("sample_count", rx_test_route)
+        self.assertIn("serviceMeterInput()", rx_test_route)
+        self.assertNotIn("meterSerial.end()", rx_test_route)
+        self.assertNotIn("pinMode(", rx_test_route)
+
+        meter_manager = (ROOT / "src/app/meter/MeterManager.cpp").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("kRawMeterCaptureWindowMs = 9000", meter_manager)
+        self.assertIn("kRawMeterCaptureLifetimeMs = 10000", meter_manager)
+        self.assertIn("kRawMeterCaptureCapacity = 8192", meter_manager)
+        self.assertLess(
+            meter_manager.index("captureRawMeterBytes(incoming, count)"),
+            meter_manager.index("consumeMeterBytes(incoming, count)"),
+        )
+        self.assertIn("memset(meterRawCapture.bytes, 0", meter_manager)
+        self.assertNotIn("Preferences", meter_manager)
+        self.assertNotIn("File", meter_manager)
+
+        capture_start = web_api[
+            web_api.index('server.on("/api/v1/raw-capture/start"') :
+        ]
+        capture_start = capture_start[: capture_start.index("});") + 3]
+        capture_read = web_api[
+            web_api.index('server.on("/api/v1/raw-capture", HTTP_GET') :
+        ]
+        capture_read = capture_read[: capture_read.index("});") + 3]
+        self.assertIn("requireAdmin()", capture_start)
+        self.assertIn("requireAdmin()", capture_read)
+        self.assertIn("raw_capture_expired", capture_read)
+
     def test_debug_partition_is_used_for_optional_frontend_assets(self):
         source = SOURCE
         self.assertIn("debugStorage.begin(kFirmwareVersion)", source)

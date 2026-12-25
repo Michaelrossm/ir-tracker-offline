@@ -109,10 +109,9 @@ bool validHostname(const String &value) {
 
 String localAdminPassword() {
   if (config.adminPassword.length() >= 4) return config.adminPassword;
-  char suffix[5];
-  snprintf(suffix, sizeof(suffix), "%04X",
-           static_cast<unsigned>(ESP.getEfuseMac() & 0xffff));
-  return "IRTracker-" + String(suffix);
+  // Fresh/erased NVS: use the documented default. A saved password always
+  // wins, so an existing configured tracker keeps its own access data.
+  return "Passwort";
 }
 
 String hexBytes(const uint8_t *data, size_t length) {
@@ -345,6 +344,7 @@ bool requireStorageCompatibilityAccess() {
     server.send(404, "application/json", "{\"error\":\"api_disabled\"}");
     return false;
   }
+  if (config.apiAccess == 1) return requireAdmin();
   if (config.storageCompatibilityMode && localCompatibilityClient()) return true;
   return requireAdmin();
 }

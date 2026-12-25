@@ -27,9 +27,17 @@ void serviceOtaUpload() {
   } else {
     serviceMeterInput();
   }
-  // ESP32-C3 is single-core: a real 1 ms delay yields time to lwIP/W5500
-  // while the WebServer upload callback is busy with flash work.
-  delay(1);
+  // The callback arrives in small TCP chunks. A full 1-ms sleep after every
+  // chunk throttles wired uploads noticeably (especially through W5500). Give
+  // lwIP/W5500 a real time slice periodically, while yielding immediately for
+  // the remaining chunks so the flash writer can keep up with LAN traffic.
+  static uint32_t lastNetworkYieldMs = 0;
+  if (millis() - lastNetworkYieldMs >= 8U) {
+    delay(1);
+    lastNetworkYieldMs = millis();
+  } else {
+    delay(0);
+  }
 }
 
 void abortCombinedUpdate() {

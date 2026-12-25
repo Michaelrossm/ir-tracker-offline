@@ -24,7 +24,8 @@ constexpr uint32_t SERIAL_8N1 = 1, SERIAL_7E1 = 2, kReadingStaleMs = 15000,
 struct { void add(const char *, const char *, const String &) {} } eventLog;
 String jsonEscape(const String &s) { return s; }
 struct { MeterProtocol meterProtocol = MeterProtocol::Auto; uint32_t baud = 9600;
-         int rxPin = 3, txPin = 6; bool bridgeEnabled = false; } config;
+         int rxPin = 3, txPin = 6; bool bridgeEnabled = false;
+         bool meterRxInverted = false; } config;
 MeterData meter;
 struct { bool active = false; } gpioScan, irPulse, apatorUnlock;
 struct { bool running = false; } factoryTest;
@@ -34,7 +35,9 @@ struct {
   unsigned changes = 0;
   uint32_t baud = 0, mode = 0;
   void end() {}
+  bool inverted = false;
   void begin(uint32_t b, uint32_t m, int, int) { ++changes; baud = b; mode = m; }
+  void setRxInvert(bool value) { inverted = value; }
   void write(const uint8_t *, size_t) {}
   void flush() {}
 } meterSerial;
@@ -117,7 +120,9 @@ int main() {
   manageMeterCommissioning(); assert(saved == 1);
 
   resetCommissioning(); startMeterCommissioning();
-  nowMs += 4800; manageMeterCommissioning();
+  while (meterSerial.mode != SERIAL_7E1) {
+    nowMs += 4800; manageMeterCommissioning();
+  }
   assert(meterSerial.mode == SERIAL_7E1 && shouldFeedD0Parser() && !shouldFeedSmlParser());
   meter.telegrams = 2; meter.lastTelegramMs = nowMs; meter.lastCrcValid = true;
   meter.detectedProtocol = MeterProtocol::Iec62056;
@@ -127,7 +132,11 @@ int main() {
   resetCommissioning(); startMeterCommissioning();
   meter.telegrams = 1; meter.lastTelegramMs = nowMs; meter.lastCrcValid = true;
   meter.detectedProtocol = MeterProtocol::Sml;
-  nowMs += 4800; manageMeterCommissioning(); // One SML frame must not count for D0.
+  // One SML frame from the first candidate must not qualify the later D0
+  // candidate, even with the additional GPIO-9 fallback profiles.
+  while (meterSerial.mode != SERIAL_7E1) {
+    nowMs += 4800; manageMeterCommissioning();
+  }
   meter.telegrams = 2; meter.lastTelegramMs = nowMs; meter.detectedProtocol = MeterProtocol::Iec62056;
   manageMeterCommissioning(); assert(saved == 0);
   meter.telegrams = 3; meter.lastCrcValid = false;
@@ -135,7 +144,10 @@ int main() {
   meter.lastCrcValid = true; manageMeterCommissioning(); assert(saved == 1);
 
   resetCommissioning(); startMeterCommissioning();
-  for (unsigned i = 0; i < 5; ++i) { nowMs += 4800; manageMeterCommissioning(); }
+  for (unsigned i = 0;
+       i < sizeof(kAutoSerialCandidates) / sizeof(kAutoSerialCandidates[0]); ++i) {
+    nowMs += 4800; manageMeterCommissioning();
+  }
   assert(saved == 0 && restored == 1 && meterCommissioning.suggestGpioScan);
   for (unsigned owner = 0; owner < 7; ++owner) {
     resetCommissioning();

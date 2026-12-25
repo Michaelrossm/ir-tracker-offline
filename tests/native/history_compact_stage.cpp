@@ -72,6 +72,13 @@ int main() {
   LittleFS.capacityBytes = LittleFS.usedBytes() + 8192 + 3 * kBlockBytes - 1;
   assert(!history.stageCompactCopy(tier));
   assert(!LittleFS.exists(HistoryStore::compactStagePath(tier)));
+  // The staged payload may fit while the filesystem metadata reserve does
+  // not.  In that case the active IRH1 source must be left byte-identical.
+  const auto protectedSource = LittleFS.files["/quarter.bin"]->bytes;
+  LittleFS.capacityBytes = LittleFS.usedBytes() + 3 * kBlockBytes + 64 * 1024 - 1;
+  assert(!history.stageCompactCopy(tier));
+  assert(protectedSource == LittleFS.files["/quarter.bin"]->bytes);
+  assert(!LittleFS.exists(HistoryStore::compactStagePath(tier)));
   LittleFS.capacityBytes = 1310720;
 
   populate(history);

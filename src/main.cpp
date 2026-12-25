@@ -65,7 +65,7 @@
 
 namespace {
 
-constexpr char kFirmwareVersion[] = "2.1.2-beta.6";
+constexpr char kFirmwareVersion[] = "2.1.2-beta.29";
 constexpr char kGithubReleasesApi[] =
     "https://api.github.com/repos/Michaelrossm/ir-tracker-offline/releases?per_page=5";
 constexpr char kGithubAssetPrefix[] =
@@ -123,6 +123,8 @@ struct Config {
   int8_t txPin = kDefaultTxPin;
   int8_t ledPin = 5;
   bool ledInverted = true;
+  bool meterRxInverted = false;
+  bool autoScanGpio9 = false;
   uint32_t baud = kDefaultBaud;
   MeterProtocol meterProtocol = MeterProtocol::Auto;
   String mqttHost;
@@ -150,6 +152,7 @@ struct Config {
   bool ecoLedOff = true;
   bool adaptiveWifiPower = true;
   bool wifiPowerSave = false;
+  bool wifiParallelLan = false;
   bool wifiScheduleOff = true;
   uint16_t wifiScheduleStartMinutes = 0;
   uint16_t wifiScheduleEndMinutes = 5 * 60;
@@ -473,6 +476,7 @@ void setup() {
                   debugStorage.lastError());
   }
   const bool historyReady = history.begin();
+  const bool historyRepaired = history.quarantineBroken();
   eventLog.begin(config.persistEventLog);
   if (!debugStorageReady) {
     eventLog.add("WARN", "DEBUG_STORAGE_UNAVAILABLE",
@@ -486,6 +490,8 @@ void setup() {
                "Firmware " + String(kFirmwareVersion) +
                    (historyReady ? " gestartet" : " ohne Historie gestartet") +
                    ", Ursache: " + bootResetReason);
+  if (historyRepaired || history.error().length())
+    eventLog.add("WARN", "HISTORY_FILE", history.error());
   meterSerial.setRxBufferSize(2048);
   restoreConfiguredMeterSerial();
   assetRollbackIo.uartReady = true;
@@ -569,6 +575,10 @@ void loop() {
   if (config.snifferEnabled) snifferSocket.loop();
   if (config.bridgeEnabled) bridgeSocket.loop();
 #endif
+  // ProductRuntime owns safe-recovery state and the one-shot automatic
+  // meter serial commissioning.  Without this call Auto mode never tries
+  // the supported D0/SML UART variants.
+  manageProductRuntime();
   manageAutoPin();
 #if IR_TRACKER_ENABLE_FACTORY_TEST
   updateFactoryTest();

@@ -330,7 +330,10 @@ void testHistoryPreservation() {
     file->bytes.assign(size, 0x12);
     const auto original = file->bytes;
     HistoryStore damaged;
-    assert(!damaged.begin());
+    assert(damaged.begin());
+    assert(damaged.error() == String("tier:minute.bin"));
+    assert(!damaged.importRecord(HistoryStore::Tier::Minute,
+                                 {1700000040, 1, 1, 1, 1, 0}));
     assert(file->bytes == original);
   }
   LittleFS.files.clear();
@@ -365,7 +368,8 @@ void testHistoryPreservation() {
   LittleFS.files.at("/minute.bin")->bytes.resize(48); // Valid header, truncated records.
   const auto truncated = LittleFS.files.at("/minute.bin")->bytes;
   HistoryStore shortened;
-  assert(!shortened.begin());
+  assert(shortened.begin());
+  assert(shortened.error() == String("tier:minute.bin"));
   assert(LittleFS.files.at("/minute.bin")->bytes == truncated);
 }
 

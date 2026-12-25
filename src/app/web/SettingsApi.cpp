@@ -95,7 +95,7 @@ void handleInterfacesSave() {
   if (!requireAdmin()) return;
   config.apiAccess = constrain(server.arg("api_access").toInt(), 0, 2);
   config.storageCompatibilityMode = server.hasArg("storage_compat");
-  config.modbusTcp = server.hasArg("modbus_tcp");
+  config.modbusTcp = server.hasArg("modbus_tcp") && config.apiAccess == 0;
   const bool previousEventPersistence = config.persistEventLog;
   config.persistEventLog = server.hasArg("event_flash");
   config.mqttHost = server.arg("mqtt_host");
@@ -136,9 +136,11 @@ String settingsBackupJson() {
   JsonObject device = document.createNestedObject("device");
   device["hostname"] = config.hostname;
   device["rx_pin"] = config.rxPin;
+  device["scan_gpio9"] = config.autoScanGpio9;
   device["tx_pin"] = config.txPin;
   device["led_pin"] = config.ledPin;
   device["led_inverted"] = config.ledInverted;
+  device["meter_rx_inverted"] = config.meterRxInverted;
   device["baud"] = config.baud;
   device["meter_protocol"] = static_cast<uint8_t>(config.meterProtocol);
   device["api_access"] = config.apiAccess;
@@ -155,6 +157,7 @@ String settingsBackupJson() {
   device["eco_led_off"] = config.ecoLedOff;
   device["adaptive_wifi_power"] = config.adaptiveWifiPower;
   device["wifi_power_save"] = config.wifiPowerSave;
+  device["wifi_parallel_lan"] = config.wifiParallelLan;
   device["wifi_schedule_off"] = config.wifiScheduleOff;
   device["wifi_schedule_start_minutes"] = config.wifiScheduleStartMinutes;
   device["wifi_schedule_end_minutes"] = config.wifiScheduleEndMinutes;
@@ -240,10 +243,12 @@ void handleSettingsRestore() {
   JsonObject device = document["device"];
   config.hostname = String(device["hostname"] | deviceIdentity.hostname);
   config.rxPin = constrain(device["rx_pin"] | 3, 0, 10);
+  config.autoScanGpio9 = device["scan_gpio9"] | false;
   config.txPin = constrain(device["tx_pin"] | 6, -1, 10);
   config.ledPin = constrain(device["led_pin"] | 5, -1, 10);
   normalizeHardwarePins();
   config.ledInverted = device["led_inverted"] | true;
+  config.meterRxInverted = device["meter_rx_inverted"] | false;
   config.baud = constrain(device["baud"] | 9600, 300, 115200);
   config.meterProtocol = static_cast<MeterProtocol>(constrain(
       device["meter_protocol"] | static_cast<int>(MeterProtocol::Auto), 0,
@@ -252,7 +257,7 @@ void handleSettingsRestore() {
   config.storageCompatibilityMode = device.containsKey("storage_compatibility")
                                         ? device["storage_compatibility"].as<bool>()
                                         : config.apiAccess == 0;
-  config.modbusTcp = device["modbus_tcp"] | false;
+  config.modbusTcp = (device["modbus_tcp"] | false) && config.apiAccess == 0;
 #if IR_TRACKER_ENABLE_DEVELOPER_IO
   config.snifferEnabled = device["sniffer"] | false;
   config.bridgeEnabled = device["bridge"] | false;
@@ -264,6 +269,7 @@ void handleSettingsRestore() {
   config.ecoLedOff = device["eco_led_off"] | true;
   config.adaptiveWifiPower = device["adaptive_wifi_power"] | true;
   config.wifiPowerSave = device["wifi_power_save"] | false;
+  config.wifiParallelLan = device["wifi_parallel_lan"] | config.wifiParallelLan;
   // Old backups have no schedule: preserve the current configuration then.
   config.wifiScheduleOff = device["wifi_schedule_off"] | config.wifiScheduleOff;
   config.wifiScheduleStartMinutes = constrain(

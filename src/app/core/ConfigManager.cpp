@@ -9,6 +9,8 @@
 // The previous 17-character key could never be persisted by ESP-IDF.
 constexpr char kWifiScheduleOffKey[] = "wifi_sched_off";
 static_assert(sizeof(kWifiScheduleOffKey) <= 16, "NVS key too long");
+constexpr char kApiAuthMigrationKey[] = "api_auth_v1";
+static_assert(sizeof(kApiAuthMigrationKey) <= 16, "NVS key too long");
 
 void createCsrfToken() {
   uint8_t randomBytes[32];
@@ -38,6 +40,8 @@ void normalizeHardwarePins() {
 
 void loadConfig() {
   prefs.begin("offline", true);
+  const bool migrateApiAuthentication =
+      !prefs.getBool(kApiAuthMigrationKey, false);
   for (uint8_t i = 0; i < kWifiSlots; ++i) {
     config.ssid[i] = prefs.getString(("ssid" + String(i)).c_str(), "");
     config.password[i] = prefs.getString(("pass" + String(i)).c_str(), "");
@@ -53,6 +57,8 @@ void loadConfig() {
   config.txPin = prefs.getChar("tx_pin", kDefaultTxPin);
   config.ledPin = prefs.getChar("led_pin", 5);
   config.ledInverted = prefs.getBool("led_inv", true);
+  config.meterRxInverted = prefs.getBool("meter_rx_inv", false);
+  config.autoScanGpio9 = prefs.getBool("scan_gpio9", false);
   config.baud = prefs.getULong("baud", kDefaultBaud);
   config.meterProtocol = static_cast<MeterProtocol>(
       prefs.getUChar("meter_proto", static_cast<uint8_t>(MeterProtocol::Auto)));
@@ -61,7 +67,7 @@ void loadConfig() {
   config.mqttUser = prefs.getString("mqtt_user", "");
   config.mqttPassword = prefs.getString("mqtt_pass", "");
   config.homeAssistantDiscovery = prefs.getBool("ha_disc", true);
-  config.apiAccess = prefs.getUChar("api_access", 0);
+  config.apiAccess = prefs.getUChar("api_access", 1);
   // Fresh installations are secure by default. Existing installations that
   // deliberately used the old locally-open API retain their read-only storage
   // integration until the new dedicated switch is changed once.
@@ -88,6 +94,7 @@ void loadConfig() {
   config.ecoLedOff = prefs.getBool("eco_led_off", true);
   config.adaptiveWifiPower = prefs.getBool("wifi_power_auto", true);
   config.wifiPowerSave = prefs.getBool("wifi_ps", false);
+  config.wifiParallelLan = prefs.getBool("wifi_lan_both", false);
   config.wifiScheduleOff = prefs.getBool(kWifiScheduleOffKey, true);
   config.wifiScheduleStartMinutes =
       prefs.getUShort("wifi_off_start", 0);
@@ -95,6 +102,17 @@ void loadConfig() {
   config.githubUpdateCheck = prefs.getBool("gh_check", true);
   config.githubAutoInstall = prefs.getBool("gh_auto", false);
   prefs.end();
+  if (migrateApiAuthentication) {
+    config.apiAccess = 1;
+    config.storageCompatibilityMode = false;
+    config.modbusTcp = false;
+    prefs.begin("offline", false);
+    prefs.putUChar("api_access", 1);
+    prefs.putBool("storage_compat", false);
+    prefs.putBool("modbus_tcp", false);
+    prefs.putBool(kApiAuthMigrationKey, true);
+    prefs.end();
+  }
   if (config.rxPin > 10) config.rxPin = kDefaultRxPin;
   if (config.txPin > 10) config.txPin = -1;
   if (config.ledPin > 10) config.ledPin = -1;
@@ -136,6 +154,8 @@ void saveConfig() {
   prefs.putChar("tx_pin", config.txPin);
   prefs.putChar("led_pin", config.ledPin);
   prefs.putBool("led_inv", config.ledInverted);
+  prefs.putBool("meter_rx_inv", config.meterRxInverted);
+  prefs.putBool("scan_gpio9", config.autoScanGpio9);
   prefs.putULong("baud", config.baud);
   prefs.putUChar("meter_proto", static_cast<uint8_t>(config.meterProtocol));
   prefs.putString("mqtt_host", config.mqttHost);
@@ -163,6 +183,7 @@ void saveConfig() {
   prefs.putBool("eco_led_off", config.ecoLedOff);
   prefs.putBool("wifi_power_auto", config.adaptiveWifiPower);
   prefs.putBool("wifi_ps", config.wifiPowerSave);
+  prefs.putBool("wifi_lan_both", config.wifiParallelLan);
   prefs.putBool(kWifiScheduleOffKey, config.wifiScheduleOff);
   prefs.putUShort("wifi_off_start", config.wifiScheduleStartMinutes);
   prefs.putUShort("wifi_off_end", config.wifiScheduleEndMinutes);

@@ -45,7 +45,9 @@ void beginGpioScanCandidate() {
 }
 
 void startGpioScan() {
-  if (meterCommissioningOwnsSerial() || gpioScan.active) return;
+  if (meterCommissioningOwnsSerial() || gpioScan.active ||
+      meterRawCapture.available)
+    return;
   if (activeD0.active) finishActiveD0Attempt();
   irPulse.active = false;
   apatorUnlock.active = false;

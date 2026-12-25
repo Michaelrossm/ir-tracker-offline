@@ -39,8 +39,10 @@ def main() -> None:
     firmware_files = [
         release / f"ir-tracker-update-{version}.irup",
         release / f"ir-tracker-custom-{version}-usb.bin",
+        release / f"bootloader-{version}.bin",
         release / f"partitions-{version}.bin",
         release / f"ir-tracker-assets-{version}.bin",
+        release / f"ir-tracker-factory-complete-{version}.bin",
     ]
     documents = [
         ROOT / "README.md",
@@ -63,6 +65,7 @@ def main() -> None:
         ROOT / "DEPENDENCIES.lock",
         ROOT / "signing" / "firmware-signing-public.pem",
         ROOT / "tools" / "flash-custom.ps1",
+        ROOT / "tools" / "flash-factory.ps1",
         ROOT / "tools" / "restore-original.ps1",
         ROOT / "tools" / "sign-firmware.py",
         ROOT / "tools" / "verify-firmware-package.py",
@@ -86,14 +89,18 @@ def main() -> None:
         if "original bin" in lowered or "signing/private" in lowered:
             raise SystemExit(f"Private/proprietäre Datei abgewiesen / Private/proprietary file rejected: {path}")
     validate_firmware(firmware_files[1])
-    if firmware_files[2].stat().st_size != 3072:
+    if firmware_files[2].stat().st_size < 1024 or firmware_files[2].read_bytes()[:1] != b"\xE9":
+        raise SystemExit("Ungueltiger Bootloader. / Invalid bootloader image.")
+    if firmware_files[3].stat().st_size != 3072:
         raise SystemExit(
             "Unerwartete Partitionstabellengröße. / Unexpected partition-table size."
         )
-    if firmware_files[3].stat().st_size != 0x10000:
+    if firmware_files[4].stat().st_size != 0x10000:
         raise SystemExit(
             "Unerwartete Asset-Partitionsgröße. / Unexpected asset-partition size."
         )
+    if firmware_files[5].stat().st_size != 0x400000 or firmware_files[5].read_bytes()[:1] != b"\xE9":
+        raise SystemExit("Ungueltige Factory-Komplett-BIN. / Invalid factory-complete image.")
     sums = "\n".join(
         f"{hashlib.sha256(path.read_bytes()).hexdigest().upper()}  {path.name}"
         for path in firmware_files

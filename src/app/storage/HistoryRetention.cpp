@@ -47,6 +47,12 @@ bool HistoryStore::promoteRetained(Tier sourceId, Tier targetId,
 void HistoryStore::update(uint32_t epoch, double powerW, double importKwh,
                           double exportKwh) {
   if (!mounted_ || readOnly() || epoch < 1700000000UL) return;
+  if (anyBroken()) {
+    // No promotion or pruning while a source or target cannot be read.
+    for (Tier tier : {Tier::Minute, Tier::QuarterHour, Tier::Hour, Tier::Day})
+      updateTier(state(tier), epoch, powerW, importKwh, exportKwh);
+    return;
+  }
   if (state(Tier::QuarterHour).header.magic != HistoryBlockCodec::kMagic ||
       state(Tier::HalfHour).header.magic != HistoryBlockCodec::kMagic ||
       state(Tier::FiveMinute).header.magic != HistoryBlockCodec::kMagic) {

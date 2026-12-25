@@ -391,6 +391,9 @@ EnergyDelta storedEnergyDelta(HistoryStore::Tier tier, uint32_t since,
 
 void handleDashboardSummary() {
   if (!requireAdmin()) return;
+  // History range reads can be substantial on a full archive. Keep the CPU
+  // at the performance frequency while answering the interactive dashboard.
+  requestCpuBoost("dashboard_summary");
   const time_t now = time(nullptr);
   if (now < 1700000000) {
     server.send(503, "application/json", "{\"error\":\"time_not_valid\"}");

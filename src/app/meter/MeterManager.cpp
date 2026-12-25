@@ -185,6 +185,76 @@ void acceptParserEvent(MeterParseStatus status,
                        result.integrityValid);
 }
 
+constexpr uint32_t kRawMeterCaptureWindowMs = 9000;
+constexpr uint32_t kRawMeterCaptureLifetimeMs = 10000;
+constexpr size_t kRawMeterCaptureCapacity = 8192;
+constexpr size_t kRawMeterCaptureChunkBytes = 1024;
+
+struct RawMeterCaptureState {
+  bool active = false;
+  bool available = false;
+  uint32_t nextId = 0;
+  uint32_t id = 0;
+  uint32_t expiredId = 0;
+  uint32_t startedMs = 0;
+  uint32_t observedBytes = 0;
+  uint32_t droppedBytes = 0;
+  size_t retainedBytes = 0;
+  uint8_t rxPin = 0;
+  bool rxInverted = false;
+  uint32_t baud = 0;
+  MeterProtocol protocol = MeterProtocol::Auto;
+  uint8_t bytes[kRawMeterCaptureCapacity] = {};
+} meterRawCapture;
+
+void serviceRawMeterCapture() {
+  if (!meterRawCapture.available) return;
+  const uint32_t age = millis() - meterRawCapture.startedMs;
+  if (age >= kRawMeterCaptureWindowMs) meterRawCapture.active = false;
+  if (age >= kRawMeterCaptureLifetimeMs) {
+    memset(meterRawCapture.bytes, 0, sizeof(meterRawCapture.bytes));
+    meterRawCapture.expiredId = meterRawCapture.id;
+    meterRawCapture.available = false;
+    meterRawCapture.active = false;
+    meterRawCapture.retainedBytes = 0;
+    meterRawCapture.observedBytes = 0;
+    meterRawCapture.droppedBytes = 0;
+  }
+}
+
+bool beginRawMeterCapture() {
+  serviceRawMeterCapture();
+  if (meterRawCapture.available) return false;
+  memset(meterRawCapture.bytes, 0, sizeof(meterRawCapture.bytes));
+  if (++meterRawCapture.nextId == 0) ++meterRawCapture.nextId;
+  meterRawCapture.id = meterRawCapture.nextId;
+  meterRawCapture.startedMs = millis();
+  meterRawCapture.observedBytes = 0;
+  meterRawCapture.droppedBytes = 0;
+  meterRawCapture.retainedBytes = 0;
+  meterRawCapture.rxPin = config.rxPin;
+  meterRawCapture.rxInverted = config.meterRxInverted;
+  meterRawCapture.baud = meterBaud();
+  meterRawCapture.protocol = config.meterProtocol;
+  meterRawCapture.available = true;
+  meterRawCapture.active = true;
+  return true;
+}
+
+void captureRawMeterBytes(const uint8_t *data, size_t length) {
+  serviceRawMeterCapture();
+  if (!meterRawCapture.active) return;
+  meterRawCapture.observedBytes += static_cast<uint32_t>(length);
+  const size_t remaining = kRawMeterCaptureCapacity -
+                           meterRawCapture.retainedBytes;
+  const size_t copied = std::min(length, remaining);
+  if (copied) {
+    memcpy(meterRawCapture.bytes + meterRawCapture.retainedBytes, data, copied);
+    meterRawCapture.retainedBytes += copied;
+  }
+  meterRawCapture.droppedBytes += static_cast<uint32_t>(length - copied);
+}
+
 void consumeMeterBytes(const uint8_t *data, size_t length) {
   // Initialize the complete result model once per UART batch, not once per
   // byte. This keeps parser dispatch inexpensive in 80 MHz Eco mode.
@@ -207,6 +277,7 @@ void consumeMeterBytes(const uint8_t *data, size_t length) {
 // shared receive path used before and after network/Web processing; parsing and
 // validation remain in consumeMeterBytes().
 void serviceMeterInput() {
+  serviceRawMeterCapture();
 #if IR_TRACKER_ENABLE_FACTORY_TEST
   if (factoryTest.running) return;
 #endif
@@ -217,6 +288,7 @@ void serviceMeterInput() {
     incoming[count++] = meterSerial.read();
   }
   if (!count) return;
+  captureRawMeterBytes(incoming, count);
 #if IR_TRACKER_ENABLE_DEVELOPER_IO
   if (config.snifferEnabled) snifferSocket.broadcastBIN(incoming, count);
 #endif
@@ -237,6 +309,7 @@ void restoreConfiguredMeterSerial() {
   resetMeterParsers();
   meterSerial.begin(meterBaud(), meterSerialMode(), config.rxPin,
                     config.txPin);
+  meterSerial.setRxInvert(config.meterRxInverted);
 }
 
 void finishActiveD0Attempt() {
@@ -247,12 +320,14 @@ void finishActiveD0Attempt() {
 }
 
 void beginActiveD0Attempt() {
-  if (meterCommissioningOwnsSerial() || activeD0.active || config.txPin < 0 || irPulse.active ||
-      gpioScan.active || apatorUnlock.active)
+  if (meterCommissioningOwnsSerial() || meterRawCapture.available ||
+      activeD0.active || config.txPin < 0 || irPulse.active || gpioScan.active ||
+      apatorUnlock.active)
     return;
   meterSerial.end();
   resetMeterParsers();
   meterSerial.begin(300, SERIAL_7E1, config.rxPin, config.txPin);
+  meterSerial.setRxInvert(config.meterRxInverted);
   static const uint8_t request[] = {'/', '?', '!', '\r', '\n'};
   meterSerial.write(request, sizeof(request));
   meterSerial.flush();

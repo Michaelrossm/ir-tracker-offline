@@ -344,7 +344,38 @@ bool HistoryStore::compactActive() const {
 
 bool HistoryStore::migrateCompact() {
   using namespace HistoryBlockCodec;
-  if (!mounted_ || !recoverCompactWrite()) return false;
+  if (!mounted_ || anyBroken() || !recoverCompactWrite()) return false;
+  // Do not start a multi-tier migration unless every still-legacy tier can
+  // create its largest complete staged copy while the filesystem keeps its
+  // metadata reserve.  A per-tier check alone could activate a few tiers and
+  // then discover that the largest source no longer fits.  Deferral leaves
+  // every active legacy file byte-for-byte intact and readable.
+  size_t largestStage = 0;
+  bool hasInterruptedStage = false;
+  for (const auto &tier : tiers_) {
+    if (tier.header.magic == HistoryBlockCodec::kMagic) continue;
+    if (LittleFS.exists(compactStagePath(static_cast<Tier>(&tier - tiers_))))
+      hasInterruptedStage = true;
+    if (tier.aggregate.samples) return false;
+    uint32_t blocks = 0, start = 0;
+    if (!forEachMigrationRecord(static_cast<Tier>(&tier - tiers_),
+        [&](const Record &record) {
+          if (!blocks || uint64_t(record.timestamp) >=
+                             uint64_t(start) + kSlots * tier.seconds) {
+            start = record.timestamp;
+            ++blocks;
+          }
+          return true;
+        })) return false;
+    const uint64_t bytes = uint64_t(blocks ? blocks : 1) * kBlockBytes;
+    if (bytes > SIZE_MAX) return false;
+    largestStage = std::max(largestStage, static_cast<size_t>(bytes));
+  }
+  if (!hasInterruptedStage) {
+    const size_t used = LittleFS.usedBytes(), total = LittleFS.totalBytes();
+    if (total < used || largestStage + kCompactMigrationFilesystemReserveBytes > total - used)
+      return false;
+  }
   // Convert smaller files first; reclaim verified savings before the largest
   // quarter-hour snapshot is created. No source is removed before verification.
   const uint8_t order[] = {0, 3, 2, 1, 4, 5};

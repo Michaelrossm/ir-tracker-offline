@@ -69,7 +69,9 @@ int main() {
     bytes.resize(length);
     const auto damaged = bytes;
     HistoryStore invalid;
-    assert(!invalid.begin());
+    // Only the damaged tier is shut off; it is reported, not replaced.
+    assert(invalid.begin());
+    assert(invalid.error() == String("tier:quarter.bin"));
     assert(bytes == damaged);
   }
   for (const unsigned mutation : {0U, 1U, 2U, 3U}) {
@@ -85,7 +87,9 @@ int main() {
     }
     const auto damaged = bytes;
     HistoryStore invalid;
-    assert(!invalid.begin());
+    // Only the damaged tier is shut off; it is reported, not replaced.
+    assert(invalid.begin());
+    assert(invalid.error() == String("tier:quarter.bin"));
     assert(bytes == damaged);
   }
   LittleFS.files.clear();

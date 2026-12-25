@@ -115,6 +115,33 @@ def main() -> None:
     meter_report = json.loads(body)
     for field in ("crc_errors", "sml_crc_errors", "d0_bcc_errors"):
         assert field in meter_report, f"meter report field missing: {field}"
+    rx_config = meter_report.get("rx_config", {})
+    for field in (
+        "rx_gpio", "rx_inverted", "tx_gpio", "configured_baud",
+        "runtime_baud", "configured_protocol",
+    ):
+        assert field in rx_config, f"{field} missing from RX configuration"
+    auto_scan = meter_report.get("auto_commissioning", {})
+    for field in (
+        "active", "candidate_index", "candidate_count", "candidate_rx_gpio",
+        "candidate_baud", "candidate_framing", "candidate_rx_inverted",
+        "scan_gpio9_enabled",
+    ):
+        assert field in auto_scan, f"{field} missing from auto-search diagnostics"
+
+    code, body, _ = get(args.base, "/api/v1/rx-signal-test", auth)
+    if code == 200:
+        rx_sample = json.loads(body)
+        for field in (
+            "sample_window_us", "sample_count", "sample_interval_us", "high_permille",
+            "transitions", "rx_bytes", "valid_telegrams", "diagnosis",
+        ):
+            assert field in rx_sample, f"{field} missing from RX signal test"
+    else:
+        assert code == 409, f"unexpected RX signal test status {code}"
+        assert json.loads(body).get("error") in (
+            "rx_test_busy", "rx_gpio_unavailable"
+        )
 
     code, body, _ = get(args.base, "/api/v1/support-report", auth)
     assert code == 200

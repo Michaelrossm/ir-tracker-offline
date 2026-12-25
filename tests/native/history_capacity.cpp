@@ -11,7 +11,22 @@ std::vector<Record> rows(HistoryStore &h, Tier tier) {
   return result;
 }
 int main() {
+  // A nearly full legacy filesystem must defer conversion. The old active
+  // record remains readable; no source file is replaced to make room.
   LittleFS.files.clear();
+  LittleFS.enforceCapacity = true;
+  HistoryStore guarded;
+  assert(guarded.begin());
+  assert(guarded.importRecord(Tier::QuarterHour,
+      {start, 12.34f, -1.29f, 40.19f, .125f, 5.125f}));
+  const auto guardedSource = LittleFS.files["/quarter.bin"]->bytes;
+  LittleFS.capacityBytes = LittleFS.usedBytes() + 64 * 1024;
+  assert(!guarded.migrateCompact());
+  assert(guardedSource == LittleFS.files["/quarter.bin"]->bytes);
+  assert(guarded.count(Tier::QuarterHour) == 1);
+
+  LittleFS.files.clear();
+  LittleFS.capacityBytes = 1310720;
   LittleFS.enforceCapacity = true;
   HistoryStore full;
   assert(full.begin());
@@ -36,13 +51,11 @@ int main() {
       assert(!memcmp(&actual[i].exportKwh, &before[tier][i].exportKwh, 4));
     }
   }
-  if (!migrated) {
-    printf("Full legacy migration rejected safely: before=%zu used=%zu total=%zu\n",
-           beforeBytes, LittleFS.usedBytes(), LittleFS.totalBytes());
-  }
-  assert(migrated);
-  assert(full.usedBytes() < full.totalBytes());
-  // Every minute/quarter remains independently writable after migration.
+  // A complete legacy archive has insufficient staging headroom.  It is
+  // deferred before the first rename, not partly converted under pressure.
+  assert(!migrated);
+  assert(full.usedBytes() == beforeBytes);
+  // Legacy history remains independently writable after a safe deferral.
   assert(full.importRecord(Tier::Minute, {start + counts[0] * 60, 0, 0, 0, 0, 0}));
   // Independent fully grown/wrapped 15-minute ring; inspect through production
   // reader after reboot, not private in-memory state.

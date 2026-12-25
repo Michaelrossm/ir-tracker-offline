@@ -34,6 +34,11 @@ class HistoryStore {
   size_t usedBytes() const;
   size_t totalBytes() const;
   bool ready() const { return mounted_; }
+  // Empty when healthy, otherwise "mount", "recovery" or "tier:<files>".
+  String error() const;
+  // Sets unreadable files aside as "<name>.bad" and starts them empty. Nothing
+  // is deleted; an earlier .bad copy is never overwritten.
+  bool quarantineBroken();
   // Transitional IRH2 reader: never apply the IRH1 writer to compact data.
   bool readOnly() const;
   // Prepare and verify a separate snapshot. Never activates it or removes IRH1.
@@ -73,6 +78,9 @@ class HistoryStore {
     uint32_t lastWrittenBucket;
     bool orderKnown;
     bool ordered;
+    // Unreadable file: left untouched, the other tiers keep working.
+    bool broken;
+    bool replaced;
   };
 
   static constexpr uint32_t kMagic = 0x49524831;  // IRH1
@@ -81,6 +89,9 @@ class HistoryStore {
   // installations; corrupt floating-point payloads must never reach charts or statistics.
   static constexpr float kMaximumPlausiblePowerW = 100000.0f;
   static constexpr float kMaximumPlausibleEnergyKwh = 1000000000.0f;
+  // Keep LittleFS directory-pair/COW headroom while an IRH1 source and its
+  // independently verified IRH2 replacement coexist during migration.
+  static constexpr size_t kCompactMigrationFilesystemReserveBytes = 64U * 1024U;
   TierState tiers_[6] = {
       {"/minute.bin", 60, 2880, {}, {}, 0, false, false},
       {"/quarter.bin", 900, 17280, {}, {}, 0, false, false},
@@ -91,6 +102,8 @@ class HistoryStore {
   bool mounted_ = false;
   void (*serviceHook_)() = nullptr;
 
+  const char *failure_ = "";
+  bool anyBroken() const;
   TierState &state(Tier tier) { return tiers_[static_cast<uint8_t>(tier)]; }
   const TierState &state(Tier tier) const {
     return tiers_[static_cast<uint8_t>(tier)];
