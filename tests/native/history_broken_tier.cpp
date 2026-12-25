@@ -44,6 +44,30 @@ int main() {
   assert(again.clear(Tier::Day));
   assert(again.error().length() == 0);
 
+  // A new file created in place of a compact one must survive the next boot.
+  for (const bool viaClear : {false, true}) {
+    for (const Tier tier : {Tier::Minute, Tier::QuarterHour, Tier::Hour, Tier::Day,
+                            Tier::HalfHour, Tier::FiveMinute}) {
+      LittleFS.files.clear();
+      HistoryStore compact;
+      assert(compact.begin() && compact.migrateCompact());
+      if (viaClear) {
+        assert(compact.clear(tier));
+      } else {
+        const char *paths[] = {"/minute.bin", "/quarter.bin", "/hour.bin",
+                               "/day.bin", "/half.bin", "/five.bin"};
+        // Compact magic followed by garbage.
+        LittleFS.files[paths[int(tier)]]->bytes.resize(7);
+        assert(compact.begin() && compact.quarantineBroken());
+      }
+      assert(compact.importRecord(tier, {at, 5, 5, 5, 100, 1}));
+      HistoryStore next;
+      assert(next.begin());
+      assert(next.error().length() == 0);
+      assert(read(next, tier).size() == 1);
+    }
+  }
+
   // Nothing readable at all still counts as not ready.
   for (const char *path : {"/minute.bin", "/quarter.bin", "/hour.bin",
                            "/day.bin", "/half.bin", "/five.bin"}) {

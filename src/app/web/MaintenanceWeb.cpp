@@ -429,6 +429,7 @@ void handleDiagnostics() {
             "<p>Beide IP-Adressen eintragen. Der Empfänger wird zuerst gestartet, danach sendet der Referenztracker automatisch.</p>"
             "<label>IP des Prüflings (Empfänger)<input id='peerReceiverIp' inputmode='decimal' placeholder='192.168.178.93'></label>"
             "<label>IP des funktionierenden Referenztrackers (Sender)<input id='peerSenderIp' inputmode='decimal' placeholder='192.168.178.66'></label>"
+            "<label>Passwort des anderen Trackers (wird nicht gespeichert)<input id='peerPassword' type='password' autocomplete='off'></label>"
             "<button type='button' id='peerAutoStart'>Autotest starten</button>"
             "<p id='peerAutoResult' class='muted' aria-live='polite'>Noch nicht gestartet.</p></div></div>"
             "<div class='card'><h2>Diagnose</h2>"

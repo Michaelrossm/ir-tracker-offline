@@ -71,24 +71,44 @@ String peerJsonString(const String &json, const char *key) {
   return end < 0 ? String() : json.substring(valueStart, end);
 }
 
-bool peerHttp(const String &host, const char *path, bool post, String &body,
-              String &error) {
+// The peer requires its admin login. The password is the one the user typed for
+// this run: our own is never sent to another address, and nothing is stored.
+bool peerRequest(const String &host, const char *path, bool post,
+                 const String &password, const String &csrf, String &body,
+                 String &error) {
   WiFiClient client;
   HTTPClient http;
   const String url = "http://" + host + path;
   if (!http.begin(client, url)) { error = "peer_connect"; return false; }
   http.setConnectTimeout(1800);
   http.setTimeout(2500);
-  // Peer-test routes are restricted by the receiving tracker to the local
-  // IPv4 subnet. No user password is transmitted or stored for this test.
+  http.setAuthorization("admin", password.c_str());
+  if (csrf.length()) http.addHeader("X-CSRF-Token", csrf);
   const int code = post ? http.POST("") : http.GET();
   body = code == HTTP_CODE_OK ? http.getString() : String();
   http.end();
+  if (code == 401) { error = "peer_password"; return false; }
+  if (code == 429) { error = "peer_locked"; return false; }
   if (code != HTTP_CODE_OK) { error = "peer_http_" + String(code); return false; }
   return true;
 }
 
-String runAutomaticPeerTest(const String &receiver, const String &sender) {
+bool peerHttp(const String &host, const char *path, bool post,
+              const String &password, String &body, String &error) {
+  if (!password.length()) { error = "peer_password_required"; return false; }
+  String csrf;
+  if (post) {
+    if (!peerRequest(host, "/api/v1/admin-session", false, password, csrf, body,
+                     error))
+      return false;
+    csrf = peerJsonString(body, "csrf_token");
+    if (!csrf.length()) { error = "peer_session"; return false; }
+  }
+  return peerRequest(host, path, post, password, csrf, body, error);
+}
+
+String runAutomaticPeerTest(const String &receiver, const String &sender,
+                            const String &password) {
   if (!peerTestSameSubnet(receiver) || !peerTestSameSubnet(sender))
     return "{\"ok\":false,\"error\":\"same_subnet_ipv4_required\"}";
   const String local = primaryNetworkIp();
@@ -96,12 +116,12 @@ String runAutomaticPeerTest(const String &receiver, const String &sender) {
   const bool receiverLocal = receiver == local;
   const bool senderLocal = sender == local;
   bool receiverStarted = receiverLocal ? (startIrHardwareTest(), true)
-                                     : peerHttp(receiver, "/api/v1/ir-peer/start-receiver", true, reply, error);
+                                     : peerHttp(receiver, "/api/v1/ir-peer/start-receiver", true, password, reply, error);
   if (!receiverStarted)
     return "{\"ok\":false,\"error\":\"receiver_" + jsonEscape(error) + "\"}";
   delay(250);
   bool senderStarted = senderLocal ? startIrPeerTransmitterTest()
-                                   : peerHttp(sender, "/api/v1/ir-peer/send-reference", true, reply, error);
+                                   : peerHttp(sender, "/api/v1/ir-peer/send-reference", true, password, reply, error);
   if (!senderStarted)
     return "{\"ok\":false,\"error\":\"sender_" + jsonEscape(error) + "\"}";
   // Do not wait for the full 15-second test inside a WebServer handler: that
@@ -109,7 +129,7 @@ String runAutomaticPeerTest(const String &receiver, const String &sender) {
   // polls automaticPeerTestStatus() after the measurement window instead.
   delay(900);
   const String result = receiverLocal ? irHardwareTestJson()
-                                     : (peerHttp(receiver, "/api/v1/ir-peer/status", false, reply, error) ? reply : String());
+                                     : (peerHttp(receiver, "/api/v1/ir-peer/status", false, password, reply, error) ? reply : String());
   if (!result.length())
     return "{\"ok\":false,\"error\":\"receiver_result_" + jsonEscape(error) + "\"}";
   const String diagnosis = peerJsonString(result, "diagnosis");
@@ -125,14 +145,14 @@ String runAutomaticPeerTest(const String &receiver, const String &sender) {
          "\",\"receiver_result\":" + result + "}";
 }
 
-String automaticPeerTestStatus(const String &receiver) {
+String automaticPeerTestStatus(const String &receiver, const String &password) {
   if (!peerTestSameSubnet(receiver))
     return "{\"ok\":false,\"error\":\"same_subnet_ipv4_required\"}";
   const String local = primaryNetworkIp();
   String reply, error;
   const String result = receiver == local
       ? irHardwareTestJson()
-      : (peerHttp(receiver, "/api/v1/ir-peer/status", false, reply, error)
+      : (peerHttp(receiver, "/api/v1/ir-peer/status", false, password, reply, error)
              ? reply
              : String());
   if (!result.length())

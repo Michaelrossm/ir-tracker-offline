@@ -282,17 +282,20 @@ void setupRoutes() {
     const String receiver = server.arg("receiver_ip");
     const String sender = server.arg("sender_ip");
     server.sendHeader("Cache-Control", "no-store");
-    server.send(200, "application/json", runAutomaticPeerTest(receiver, sender));
+    server.send(200, "application/json", runAutomaticPeerTest(receiver, sender,
+                                                             server.arg("peer_password")));
   });
-  server.on("/api/v1/ir-peer-test/status", HTTP_GET, [] {
+  // POST keeps the peer password out of the URL.
+  server.on("/api/v1/ir-peer-test/status", HTTP_POST, [] {
     if (!requireAdmin()) return;
     server.sendHeader("Cache-Control", "no-store");
     server.send(200, "application/json",
-                automaticPeerTestStatus(server.arg("receiver_ip")));
+                automaticPeerTestStatus(server.arg("receiver_ip"),
+                                        server.arg("peer_password")));
   });
-  // These three endpoints are intentionally password-free so two trackers can
-  // test each other automatically. They accept only peers on the same /24 and
-  // only start observation or emit the fixed non-meter test pattern.
+  // Called by the other tracker during the two-tracker test. Admin login is
+  // required, peers must be on the same /24, and these only start observation
+  // or emit the fixed non-meter test pattern.
   server.on("/api/v1/ir-peer/start-receiver", HTTP_POST, [isLocalPeer] {
     if (!isLocalPeer()) { server.send(403, "application/json", "{\"error\":\"local_peer_only\"}"); return; }
     if (!requireAdmin()) return;

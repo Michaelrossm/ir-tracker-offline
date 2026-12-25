@@ -40,6 +40,9 @@ class NativeRuntimeTests(unittest.TestCase):
     def test_history_broken_tier(self):
         self._run_source("history_broken_tier.cpp")
 
+    def test_peer_login(self):
+        self._run_source("peer_login.cpp")
+
     def test_history_compact_stage(self):
         self._run_source("history_compact_stage.cpp")
 
@@ -67,6 +70,10 @@ class NativeRuntimeTests(unittest.TestCase):
             mqtt = (ROOT / "src/app/network/MqttManager.cpp").read_text(encoding="utf-8")
             selected = security[security.index("String jsonEscape("):security.index("String htmlEscape(")]
             selected += mqtt[mqtt.index("void publishMqttValues()"):mqtt.index("void manageMqtt()")]
+            peer = (ROOT / "src/app/diagnostics/IrHardwareTest.cpp").read_text(encoding="utf-8")
+            (Path(temp) / "peer_selected.inc").write_text(
+                peer[peer.index("bool peerRequest("):peer.index("String runAutomaticPeerTest(")],
+                encoding="utf-8")
             (Path(temp) / "runtime_selected.inc").write_text(selected, encoding="utf-8")
             manager = (ROOT / "src/app/meter/MeterManager.cpp").read_text(encoding="utf-8")
             uart = manager[manager.index("bool shouldFeedD0Parser()"):manager.index("void acceptParserEvent(")]

@@ -59,8 +59,11 @@ void HistoryStore::update(uint32_t epoch, double powerW, double importKwh,
     // Preserve the previous two-year hourly coverage while the source tier
     // still needs legacy handling. A converted independent tier is not a
     // reason to shorten retention of the remaining old observations.
-    state(Tier::Hour).capacity = std::max(state(Tier::Hour).capacity, uint32_t(17520));
-    state(Tier::Minute).capacity = std::max(state(Tier::Minute).capacity, uint32_t(2880));
+    // Raw files keep the ring size their header was written with.
+    if (state(Tier::Hour).header.magic == HistoryBlockCodec::kMagic)
+      state(Tier::Hour).capacity = std::max(state(Tier::Hour).capacity, uint32_t(17520));
+    if (state(Tier::Minute).header.magic == HistoryBlockCodec::kMagic)
+      state(Tier::Minute).capacity = std::max(state(Tier::Minute).capacity, uint32_t(2880));
     for (Tier tier : {Tier::Minute, Tier::QuarterHour, Tier::Hour, Tier::Day})
       updateTier(state(tier), epoch, powerW, importKwh, exportKwh);
     return;

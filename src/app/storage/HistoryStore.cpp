@@ -73,10 +73,37 @@ String HistoryStore::error() const {
   return names.length() ? names : replaced;
 }
 
+namespace {
+// Ring sizes of the raw (IRH1) files, and the smaller sizes a compacted tier
+// uses. Earlier builds wrote the smaller size into recreated raw files.
+uint32_t rawCapacity(uint32_t seconds) {
+  switch (seconds) {
+    case 60: return 2880;
+    case 300: return 288;
+    case 900: return 17280;
+    case 1800: return 17568;
+    case 3600: return 17520;
+    default: return 7300;
+  }
+}
+uint32_t compactCapacity(uint32_t seconds) {
+  switch (seconds) {
+    case 60: return 1440;
+    case 900: return HistoryRetention::kQuarterSeconds / 900;
+    case 1800: return 17520;
+    case 3600: return 8760;
+    case 86400: return 3650;
+    default: return rawCapacity(seconds);
+  }
+}
+}
+
 bool HistoryStore::loadHeader(TierState &tier) {
   tier.orderKnown = false;
   tier.ordered = false;
   const bool existed = LittleFS.exists(tier.path);
+  // A compact load shrinks the capacity in RAM; a raw file must not inherit it.
+  tier.capacity = rawCapacity(tier.seconds);
   File file = LittleFS.open(tier.path, "r");
   if (file && file.size() >= 4) {
     uint8_t magic[4];
@@ -115,8 +142,13 @@ bool HistoryStore::loadHeader(TierState &tier) {
         file.read(reinterpret_cast<uint8_t *>(&copies[1]), sizeof(Header)) ==
             sizeof(Header);
     if (read) {
-      const bool firstValid = validHeader(copies[0], tier.capacity);
-      const bool secondValid = validHeader(copies[1], tier.capacity);
+      const auto usable = [&](const Header &header) {
+        return (header.capacity == rawCapacity(tier.seconds) ||
+                header.capacity == compactCapacity(tier.seconds)) &&
+               validHeader(header, header.capacity);
+      };
+      const bool firstValid = usable(copies[0]);
+      const bool secondValid = usable(copies[1]);
       if (firstValid || secondValid) {
         tier.header =
             !firstValid ? copies[1]
@@ -125,6 +157,7 @@ bool HistoryStore::loadHeader(TierState &tier) {
                                                         copies[1].generation) >= 0
                                ? copies[0]
                                : copies[1]);
+        tier.capacity = tier.header.capacity;
         const size_t requiredSize =
             2 * sizeof(Header) +
             static_cast<size_t>(tier.header.count < tier.capacity
